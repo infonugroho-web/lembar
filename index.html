@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F3EFE6">
+<meta name="description" content="Lembar — scan dokumen tanpa batas, tanda tangan, paraf, cap, dan alat PDF. Semua di HP, tanpa unggah.">
+<title>Lembar</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+<script src="lib/pdf-lib.min.js" defer></script>
+</head>
+<body data-view="dokumen">
+<div class="top">
+  <div class="brand"><span class="logo" aria-hidden="true"><i></i><i></i><i></i><i></i><b>L</b></span>Lembar</div>
+  <span class="mono muted small" id="ver"></span>
+</div>
+<main>
+  <section id="v-dokumen" class="view"></section>
+  <section id="v-scan" class="view" hidden></section>
+  <section id="v-ttd" class="view" hidden></section>
+  <section id="v-alat" class="view" hidden></section>
+</main>
+<nav class="nav" aria-label="Menu utama">
+  <button class="nav-b on" data-v="dokumen"><svg class="ic" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z M14 3v4h4 M9 12h6 M9 16h6"/></svg><span>Dokumen</span></button>
+  <button class="nav-b scan" data-v="scan"><span class="scan-dot"><svg class="ic" viewBox="0 0 24 24"><path d="M4 8V4h4 M16 4h4v4 M20 16v4h-4 M8 20H4v-4 M7 12h10"/></svg></span><span>Scan</span></button>
+  <button class="nav-b" data-v="ttd"><svg class="ic" viewBox="0 0 24 24"><path d="M3 17c3-1 4-8 6-8s0 8 3 8 3-5 5-5 1 4 4 4 M3 21h18"/></svg><span>TTD</span></button>
+  <button class="nav-b" data-v="alat"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h10 M18 7h2 M4 17h4 M12 17h8 M16 5v4 M10 15v4"/></svg><span>Alat</span></button>
+</nav>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
