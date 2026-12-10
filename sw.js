@@ -1,5 +1,5 @@
 // Service worker Lembar — semua aset disimpan supaya jalan 100% offline
-const V = 'lembar-v0.1.1';
+const V = 'lembar-v0.2.0';
 const CORE = [
 "./",
 "./fonts/bricolage.woff2",
@@ -10,8 +10,11 @@ const CORE = [
 "./icons/icon.svg",
 "./index.html",
 "./js/app.js",
+"./js/camera.js",
 "./js/db.js",
+"./js/edit.js",
 "./js/imaging.js",
+"./js/lock.js",
 "./js/pdfbuild.js",
 "./js/scan.js",
 "./js/sign.js",
@@ -24,6 +27,8 @@ const CORE = [
 "./lib/pdf-lib.min.js",
 "./lib/pdfjs/pdf.min.mjs",
 "./lib/pdfjs/pdf.worker.min.mjs",
+"./lib/qpdf.js",
+"./lib/qpdf.wasm",
 "./lib/xlsx.full.min.js",
 "./manifest.webmanifest",
 "./styles.css"

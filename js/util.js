@@ -19,10 +19,63 @@ export function h(tag, attrs = {}, ...kids) {
 }
 
 // Ukuran kertas dalam point PDF (1 pt = 1/72 inci)
+export const MM = 72 / 25.4;
 export const PAPER = {
-  A4: { w: 595.28, h: 841.89, label: 'A4' },
-  Letter: { w: 612, h: 792, label: 'Letter' },
+  A4: { w: 595.28, h: 841.89, label: 'A4', mm: '210×297' },
+  F4: { w: 215 * MM, h: 330 * MM, label: 'F4', mm: '215×330' },
+  Letter: { w: 612, h: 792, label: 'Letter', mm: '216×279' },
+  Legal: { w: 612, h: 1008, label: 'Legal', mm: '216×356' },
+  A5: { w: 419.53, h: 595.28, label: 'A5', mm: '148×210' },
 };
+// Pilihan di layar scan: Otomatis, ukuran baku, Custom
+export const PAPER_CHOICES = ['Auto', 'A4', 'F4', 'Letter', 'Legal', 'A5', 'Custom'];
+let customPaper = { w: 210, h: 297 };
+export function setCustomPaper(mm) { if (mm?.w && mm?.h) customPaper = mm; }
+export function getCustomPaper() { return customPaper; }
+// Ukuran kertas (pt) untuk pilihan tertentu. Untuk 'Auto', ratio (tinggi/lebar, potret) dipakai menebak.
+export function resolvePaper(key, ratio) {
+  if (key === 'Custom') return { w: customPaper.w * MM, h: customPaper.h * MM, label: `${customPaper.w}×${customPaper.h}` };
+  if (PAPER[key]) return PAPER[key];
+  // Otomatis: cari ukuran baku dengan rasio terdekat (A5 = rasio A4, jadi dipilih A4)
+  if (!ratio) return PAPER.A4;
+  let best = null, bd = 1;
+  for (const k of ['A4', 'F4', 'Letter', 'Legal']) {
+    const d = Math.abs(PAPER[k].h / PAPER[k].w / ratio - 1);
+    if (d < bd) { bd = d; best = k; }
+  }
+  if (bd < 0.045) return PAPER[best];
+  // Bukan ukuran baku (kuitansi, kartu, dll.) → ikuti bentuk aslinya selebar A4
+  return { w: PAPER.A4.w, h: PAPER.A4.w * ratio, label: 'Bebas' };
+}
+
+// Dialog isian sederhana (pengganti prompt bawaan)
+export function ask({ title, label, value = '', type = 'text', ok = 'OK', fields, note }) {
+  return new Promise((res) => {
+    const fs = fields || [{ label, value, type }];
+    const inputs = fs.map((f) => h('input', { type: f.type || 'text', value: f.value ?? '', inputmode: f.inputmode, placeholder: f.placeholder || '', autocomplete: 'off' }));
+    const done = (v) => { sh.remove(); res(v); };
+    const sh = h('div', { class: 'sheet-bg', onclick: (e) => { if (e.target === sh) done(null); } },
+      h('form', { class: 'sheet', onsubmit: (e) => { e.preventDefault(); done(fields ? inputs.map((i) => i.value) : inputs[0].value); } },
+        h('p', { class: 'eyebrow' }, title),
+        ...fs.map((f, i) => h('label', { class: 'field' }, h('span', {}, f.label), inputs[i])),
+        note ? h('p', { class: 'muted small' }, note) : null,
+        h('div', { class: 'row' },
+          h('button', { type: 'button', class: 'btn ghost', onclick: () => done(null) }, 'Batal'),
+          h('button', { type: 'submit', class: 'btn primary grow' }, ok))));
+    document.body.append(sh);
+    setTimeout(() => inputs[0].focus(), 60);
+  });
+}
+export function confirmBox(msg, ok = 'Ya', danger) {
+  return new Promise((res) => {
+    const done = (v) => { sh.remove(); res(v); };
+    const sh = h('div', { class: 'sheet-bg', onclick: (e) => { if (e.target === sh) done(false); } },
+      h('div', { class: 'sheet' }, h('p', { class: 'confirm-msg' }, msg),
+        h('div', { class: 'row' }, h('button', { class: 'btn ghost', onclick: () => done(false) }, 'Batal'),
+          h('button', { class: 'btn grow ' + (danger ? 'dangerfill' : 'primary'), onclick: () => done(true) }, ok))));
+    document.body.append(sh);
+  });
+}
 
 export function fmtBytes(n) {
   if (n < 1024) return n + ' B';

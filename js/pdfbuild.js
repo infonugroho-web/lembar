@@ -1,5 +1,5 @@
 // Membuat PDF dari halaman scan — semua halaman ukurannya seragam (A4/Letter)
-import { PAPER, canvasToBlob, blobToBytes, openPdf, renderPage } from './util.js';
+import { PAPER, resolvePaper, canvasToBlob, blobToBytes, openPdf, renderPage } from './util.js';
 
 const MM = 72 / 25.4;
 
@@ -9,12 +9,13 @@ const MM = 72 / 25.4;
  */
 export async function imagesToPdf(pages, opts = {}, onProgress) {
   const { PDFDocument } = window.PDFLib;
-  const paper = PAPER[opts.paper || 'A4'];
+  const basePaper = opts.paper ? resolvePaper(opts.paper) : PAPER.A4;
   const margin = (opts.margin ?? 0) * MM;
   const pdf = await PDFDocument.create();
   pdf.setProducer('Lembar'); pdf.setCreator('Lembar');
   for (let i = 0; i < pages.length; i++) {
     const cv = pages[i].canvas;
+    const paper = pages[i].paper || basePaper;
     // Halaman lanskap otomatis bila gambarnya melebar, ukuran kertas tetap sama
     const land = cv.width > cv.height * 1.08;
     const PW = land ? paper.h : paper.w, PH = land ? paper.w : paper.h;
@@ -51,5 +52,5 @@ export async function thumbFromPdf(bytes) {
     const pages = doc.numPages;
     doc.destroy();
     return { thumb: c.toDataURL('image/jpeg', 0.7), pages };
-  } catch { return { thumb: null, pages: 0 }; }
+  } catch (e) { return { thumb: null, pages: 0, locked: e?.name === 'PasswordException' }; }
 }

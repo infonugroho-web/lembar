@@ -1,18 +1,20 @@
-// Layar Scan: foto → deteksi tepi → luruskan → filter → PDF seragam
-import { h, $, pickFiles, fileToImage, toast, busy, stamp, PAPER, nextFrame, safeName } from './util.js';
+// Layar Scan: foto → deteksi tepi → luruskan → filter → PDF ukuran seragam
+import { h, $, pickFiles, fileToImage, toast, busy, stamp, PAPER, PAPER_CHOICES, resolvePaper, setCustomPaper, getCustomPaper, nextFrame, safeName, ask, confirmBox } from './util.js';
 import { detectCorners, fullQuad, quadSize, warp, applyFilter, rotateCanvas, scaleToMax, FILTERS } from './imaging.js';
 import { imagesToPdf, thumbFromCanvas } from './pdfbuild.js';
 import { saveDoc, setting } from './db.js';
+import { openCamera, cameraSupported } from './camera.js';
 
 const MAX_SRC = 2600;     // sisi terpanjang foto asli yang diolah
 const OUT_LONG = 2200;    // sisi terpanjang hasil (±190 dpi di A4)
 
-const S = { pages: [], paper: 'A4', filter: 'dokumen', name: '' };
+const S = { pages: [], paper: 'Auto', filter: 'dokumen', name: '' };
 let root, onSaved;
 
 export async function initScan(el, opts) {
   root = el; onSaved = opts.onSaved;
-  S.paper = (await setting('paper')) || 'A4';
+  S.paper = (await setting('paper2')) || 'Auto';
+  setCustomPaper(await setting('customPaper'));
   S.filter = (await setting('filter')) || 'dokumen';
   render();
 }
@@ -22,51 +24,74 @@ export function scanCount() { return S.pages.length; }
 // Dipakai juga saat foto dibagikan dari aplikasi lain
 export async function addImages(files) { await addFrom(false, files); }
 
+async function addSource(img) {
+  const src = toCanvas(scaleToMax(img, MAX_SRC));
+  const quad = detectCorners(src);
+  const pg = { src, quad, rot: 0, filter: S.filter };
+  await process(pg);
+  S.pages.push(pg);
+  return pg;
+}
+function toCanvas(c) {
+  if (c instanceof HTMLCanvasElement) return c;
+  const t = document.createElement('canvas'); t.width = c.width; t.height = c.height; t.getContext('2d').drawImage(c, 0, 0); return t;
+}
+
+async function startCamera() {
+  if (cameraSupported()) {
+    const ok = await openCamera({
+      count: S.pages.length,
+      lastThumb: S.pages.at(-1)?.thumb,
+      onShot: async (img) => { const pg = await addSource(img); return pg.thumb; },
+    });
+    if (ok !== false) { render(); return; }
+  }
+  addFrom(true); // cadangan: kamera bawaan HP
+}
+
 async function addFrom(capture, given) {
   const files = given || await pickFiles({ accept: 'image/*', multiple: !capture, capture: capture ? 'environment' : undefined });
   if (!files.length) return;
   for (let i = 0; i < files.length; i++) {
     busy(`Mengolah halaman ${S.pages.length + 1}…`, files.length > 1 ? i / files.length : null);
     await nextFrame();
-    try {
-      const bmp = await fileToImage(files[i]);
-      const src = scaleToMax(bmp, MAX_SRC);
-      const quad = detectCorners(src);
-      const pg = { src, quad, rot: 0, filter: S.filter };
-      await process(pg);
-      S.pages.push(pg);
-    } catch (e) {
-      console.error(e); toast('Ada foto yang gagal dibaca', 'err');
-    }
+    try { await addSource(await fileToImage(files[i])); }
+    catch (e) { console.error(e); toast('Ada foto yang gagal dibaca', 'err'); }
   }
   busy(false);
   render();
-  // Langsung tawarkan foto berikutnya bila dari kamera (alur scan beruntun)
   if (capture) $('.scan-next')?.classList.add('pulse');
 }
 
 async function process(pg) {
   const { w, h: hh } = quadSize(pg.quad);
-  const paper = PAPER[S.paper];
-  const pr = paper.w / paper.h;
-  let ratio = w / hh;
-  const land = ratio > 1;
-  const target = land ? 1 / pr : pr;
+  const land = w > hh * 1.02;
+  const long = Math.max(w, hh), short = Math.min(w, hh);
+  // Ukuran kertas: tebak dari rasio (Otomatis) atau ikut pilihan
+  const paper = resolvePaper(S.paper, long / short);
+  const pr = paper.h / paper.w;
+  let ratio = long / short;
   // Bila mendekati rasio kertas, kunci ke rasio kertas persis → ukuran seragam
-  if (Math.abs(ratio / target - 1) < 0.12) ratio = target;
-  const W = ratio >= 1 ? OUT_LONG : Math.round(OUT_LONG * ratio);
-  const H = ratio >= 1 ? Math.round(OUT_LONG / ratio) : OUT_LONG;
+  if (Math.abs(ratio / pr - 1) < 0.12) ratio = pr;
+  const W = land ? OUT_LONG : Math.round(OUT_LONG / ratio);
+  const H = land ? Math.round(OUT_LONG / ratio) : OUT_LONG;
   let c = warp(pg.src, pg.quad, W, H);
   if (pg.rot) c = rotateCanvas(c, pg.rot);
+  pg.paper = paper;
   pg.flat = c;
   pg.out = applyFilter(c, pg.filter);
   pg.thumb = await thumbFromCanvas(pg.out, 360);
 }
 
 async function refilter(pg) {
-  let c = pg.flat;
-  pg.out = applyFilter(c, pg.filter);
+  pg.out = applyFilter(pg.flat, pg.filter);
   pg.thumb = await thumbFromCanvas(pg.out, 360);
+}
+
+function paperName(k) {
+  if (k === 'Auto') return 'Otomatis';
+  if (k === 'Custom') { const c = getCustomPaper(); return `Custom ${c.w}×${c.h}`; }
+  return k;
 }
 
 function render() {
@@ -79,9 +104,9 @@ function render() {
           h('div', { class: 'frame-inner' },
             h('p', { class: 'eyebrow' }, 'Scan tanpa batas'),
             h('h2', { class: 'display' }, 'Arahkan kamera ke kertas.'),
-            h('p', { class: 'muted' }, `Setiap halaman otomatis diluruskan, dibersihkan, lalu dipasang di kertas ${S.paper} yang sama ukurannya. Tanpa watermark, tanpa batas halaman.`))),
+            h('p', { class: 'muted' }, 'Kamera menjepret sendiri begitu kertas terdeteksi dan HP diam. Tiap halaman diluruskan, dibersihkan, lalu dipasang di kertas yang sama ukurannya. Tanpa watermark, tanpa batas halaman.'))),
         h('div', { class: 'cta-col' },
-          h('button', { class: 'btn primary xl', onclick: () => addFrom(true) }, icon('cam'), 'Foto dokumen'),
+          h('button', { class: 'btn primary xl', onclick: startCamera }, icon('cam'), 'Mulai scan'),
           h('button', { class: 'btn ghost xl', onclick: () => addFrom(false) }, icon('img'), 'Pilih dari galeri')),
         paperPicker()));
     return;
@@ -90,9 +115,9 @@ function render() {
   S.pages.forEach((pg, i) => {
     grid.append(h('figure', { class: 'page-card', onclick: () => openEditor(i) },
       h('img', { src: pg.thumb, alt: `Halaman ${i + 1}` }),
-      h('figcaption', {}, h('b', { class: 'num' }, String(i + 1).padStart(2, '0')), h('span', {}, labelFilter(pg.filter)))));
+      h('figcaption', {}, h('b', { class: 'num' }, String(i + 1).padStart(2, '0')), h('span', {}, `${pg.paper?.label || ''} · ${labelFilter(pg.filter)}`))));
   });
-  grid.append(h('button', { class: 'page-add scan-next', onclick: () => addFrom(true) }, icon('plus'), h('span', {}, 'Halaman berikutnya')));
+  grid.append(h('button', { class: 'page-add scan-next', onclick: startCamera }, icon('plus'), h('span', {}, 'Halaman berikutnya')));
   root.append(
     h('header', { class: 'sec-head' },
       h('div', {}, h('p', { class: 'eyebrow' }, 'Sesi scan'),
@@ -109,22 +134,35 @@ function render() {
 }
 
 function paperPicker() {
-  return h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Ukuran kertas' },
-    ...Object.keys(PAPER).map((k) => h('button', {
-      class: 'seg-b' + (S.paper === k ? ' on' : ''), role: 'radio', 'aria-checked': S.paper === k,
-      onclick: async () => {
-        if (S.paper === k) return;
-        S.paper = k; setting('paper', k);
-        if (S.pages.length) { busy('Menyesuaikan ukuran kertas…'); await nextFrame(); for (const p of S.pages) await process(p); busy(false); }
-        render();
-      },
-    }, k === 'A4' ? 'A4 · 210×297' : 'Letter · 216×279')));
+  const sub = (k) => (k === 'Auto' ? 'ikut kertas' : k === 'Custom' ? 'mm' : PAPER[k].mm);
+  return h('div', { class: 'paper-pick' },
+    h('span', { class: 'paper-lbl' }, 'Ukuran kertas'),
+    h('div', { class: 'chips paper-chips', role: 'radiogroup', 'aria-label': 'Ukuran kertas' },
+      ...PAPER_CHOICES.map((k) => h('button', {
+        class: 'pchip' + (S.paper === k ? ' on' : ''), role: 'radio', 'aria-checked': S.paper === k,
+        onclick: async () => {
+          if (k === 'Custom') {
+            const c = getCustomPaper();
+            const v = await ask({ title: 'Ukuran custom (milimeter)', ok: 'Pakai', fields: [
+              { label: 'Lebar (mm)', value: c.w, type: 'number', inputmode: 'decimal' },
+              { label: 'Tinggi (mm)', value: c.h, type: 'number', inputmode: 'decimal' }],
+              note: 'Contoh: F4 = 215 × 330, kuitansi = 210 × 99' });
+            if (!v) return;
+            const w = +v[0], hh = +v[1];
+            if (!(w >= 50 && w <= 1200 && hh >= 50 && hh <= 1200)) return toast('Ukuran 50–1200 mm', 'err');
+            setCustomPaper({ w, h: hh }); setting('customPaper', { w, h: hh });
+          } else if (S.paper === k) return;
+          S.paper = k; setting('paper2', k);
+          if (S.pages.length) { busy('Menyesuaikan ukuran kertas…'); await nextFrame(); for (const p of S.pages) await process(p); busy(false); }
+          render();
+        },
+      }, h('b', {}, paperName(k).replace(/^Custom .*/, 'Custom')), h('small', {}, k === 'Custom' && S.paper === 'Custom' ? paperName(k).slice(7) : sub(k))))));
 }
 
 function labelFilter(id) { return FILTERS.find((f) => f.id === id)?.label || id; }
 
 async function discard() {
-  if (!confirm(`Buang ${S.pages.length} halaman yang belum disimpan?`)) return;
+  if (!(await confirmBox(`Buang ${S.pages.length} halaman yang belum disimpan?`, 'Buang', true))) return;
   S.pages = []; S.name = ''; render();
 }
 
@@ -132,7 +170,7 @@ async function save() {
   const name = safeName(S.name || `Scan ${stamp()}`);
   try {
     busy('Menyusun PDF…', 0);
-    const bytes = await imagesToPdf(S.pages.map((p) => ({ canvas: p.out })), { paper: S.paper, margin: 0 }, (p) => busy('Menyusun PDF…', p));
+    const bytes = await imagesToPdf(S.pages.map((p) => ({ canvas: p.out, paper: p.paper })), { margin: 0 }, (p) => busy('Menyusun PDF…', p));
     const doc = await saveDoc({ name, bytes, pages: S.pages.length, thumb: S.pages[0].thumb });
     busy(false);
     S.pages = []; S.name = '';
@@ -172,7 +210,7 @@ function openEditor(idx) {
         h('button', { class: 'btn ghost sm', onclick: async () => { pg.rot = (pg.rot + 90) % 360; busy('Memutar…'); await nextFrame(); await process(pg); busy(false); drawHasil(); } }, icon('rot'), 'Putar'),
         h('button', { class: 'btn ghost sm', disabled: idx === 0, onclick: () => { move(-1); } }, '←'),
         h('button', { class: 'btn ghost sm', disabled: idx === S.pages.length - 1, onclick: () => { move(1); } }, '→'),
-        h('button', { class: 'btn danger sm', onclick: () => { if (confirm('Hapus halaman ini?')) { S.pages.splice(idx, 1); close(); render(); } } }, icon('trash'))));
+        h('button', { class: 'btn danger sm', onclick: async () => { if (await confirmBox('Hapus halaman ini?', 'Hapus', true)) { S.pages.splice(idx, 1); close(); render(); } } }, icon('trash'))));
   }
 
   function move(d) {
@@ -274,6 +312,9 @@ export function icon(name) {
     zip: 'M6 3h8l4 4v14H6z M10 7h2 M10 10h2 M10 13h2 M10 16h2v2h-2z',
     word: 'M6 3h8l4 4v14H6z M8.5 11l1.5 6 2-5 2 5 1.5-6',
     xls: 'M6 3h8l4 4v14H6z M9 11l6 7 M15 11l-6 7',
+    num: 'M5 4h6v6H5z M13 4h6v6h-6z M5 14h6v6H5z M13 14h6v6h-6z',
+    lock: 'M6 11h12v9H6z M8.5 11V8a3.5 3.5 0 0 1 7 0v3',
+    unlock: 'M6 11h12v9H6z M8.5 11V8a3.5 3.5 0 0 1 6.8-1.2',
     ocr: 'M4 8V4h4 M16 4h4v4 M20 16v4h-4 M8 20H4v-4 M8 10h8 M8 14h5',
   };
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');

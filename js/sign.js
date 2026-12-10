@@ -1,9 +1,11 @@
 // Tanda tangan, paraf & stempel: 3 slot masing-masing, lalu tempel ke PDF
+import { confirmBox } from './util.js';
 import { h, $, $$, toast, busy, pickFiles, fileToImage, openPdf, renderPage, nextFrame, safeName } from './util.js';
 import { all, put, del, uid, saveDoc } from './db.js';
 import { extractMark, scaleToMax, trim } from './imaging.js';
 import { thumbFromPdf } from './pdfbuild.js';
 import { icon } from './scan.js';
+import { loadEditable, unlock, lockState, protect } from './lock.js';
 
 export const KINDS = [
   // pos: posisi awal (proporsi halaman) — tempat yang lazim di surat dinas
@@ -38,7 +40,7 @@ export async function renderMarks() {
           h('div', { class: 'slot-act' },
             h('span', { class: 'slot-n' }, `${k.short} ${s + 1}`),
             h('button', { class: 'icon-btn sm', 'aria-label': 'Ganti', onclick: () => create(k, s) }, icon('edit')),
-            h('button', { class: 'icon-btn sm', 'aria-label': 'Hapus', onclick: async () => { if (confirm(`Hapus ${k.label} ${s + 1}?`)) { await del('marks', m.id); renderMarks(); } } }, icon('trash'))))
+            h('button', { class: 'icon-btn sm', 'aria-label': 'Hapus', onclick: async () => { if (await confirmBox(`Hapus ${k.label} ${s + 1}?`, 'Hapus', true)) { await del('marks', m.id); renderMarks(); } } }, icon('trash'))))
         : h('button', { class: 'slot empty', onclick: () => create(k, s) },
           h('span', { class: 'plus' }, '+'), h('span', {}, `${k.short} ${s + 1}`)));
     }
@@ -270,7 +272,7 @@ export async function openSigner({ name, bytes }, onDone) {
     busy('Menempel ke PDF…');
     try {
       const { PDFDocument, degrees } = window.PDFLib;
-      const out = await PDFDocument.load(bytes, { ignoreEncryption: true });
+      const out = await loadEditable(bytes);
       const cache = new Map();
       for (const it of placed) {
         let img = cache.get(it.mark.id);
@@ -295,7 +297,7 @@ export async function openSigner({ name, bytes }, onDone) {
 
   modal.append(
     h('header', { class: 'ed-head' },
-      h('button', { class: 'icon-btn', 'aria-label': 'Tutup', onclick: () => { if (!placed.length || confirm('Tutup tanpa menyimpan?')) { modal.remove(); pdf.destroy(); } } }, icon('x')),
+      h('button', { class: 'icon-btn', 'aria-label': 'Tutup', onclick: async () => { if (!placed.length || await confirmBox('Tutup tanpa menyimpan?', 'Tutup', true)) { modal.remove(); pdf.destroy(); } } }, icon('x')),
       h('b', { class: 'ell' }, name),
       h('button', { class: 'btn primary sm', onclick: save }, icon('check'), 'Simpan')),
     list,

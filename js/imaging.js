@@ -23,6 +23,7 @@ export function detectCorners(src) {
   }
   const th = otsu(hist, g.length);
   const fallback = inset(W, H, 0.04);
+  fallback.found = false;
   // Label komponen terang terbesar (flood fill iteratif)
   const lab = new Int32Array(w * hh);
   let best = 0, bestId = 0, id = 0;
@@ -42,6 +43,7 @@ export function detectCorners(src) {
   }
   const area = best / g.length;
   if (area < 0.15 || area > 0.97) return fallback;
+  fallback.found = false;
   let tl, tr, br, bl, mTL = Infinity, mBR = -Infinity, mTR = -Infinity, mBL = Infinity;
   for (let p = 0; p < lab.length; p++) {
     if (lab[p] !== bestId) continue;
@@ -53,8 +55,10 @@ export function detectCorners(src) {
     if (b < mBL) { mBL = b; bl = [x, y]; }
   }
   const pts = [tl, tr, br, bl].map(([x, y]) => ({ x: (x + 0.5) / s, y: (y + 0.5) / s }));
-  // Tolak hasil yang terlalu gepeng
-  if (quadArea(pts) / (W * H) < 0.12) return fallback;
+  // Tolak hasil yang terlalu gepeng atau bukan segi empat cembung
+  if (quadArea(pts) / (W * H) < 0.12 || !convex(pts)) return fallback;
+  pts.found = true;
+  pts.area = quadArea(pts) / (W * H);
   return pts;
 }
 
@@ -81,7 +85,17 @@ export function inset(W, H, f) {
 }
 export function fullQuad(W, H) { return inset(W, H, 0); }
 
-function quadArea(p) {
+function convex(p) {
+  let sign = 0;
+  for (let i = 0; i < 4; i++) {
+    const a = p[i], b = p[(i + 1) % 4], c = p[(i + 2) % 4];
+    const z = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+    if (Math.abs(z) < 1e-6) return false;
+    if (!sign) sign = Math.sign(z); else if (Math.sign(z) !== sign) return false;
+  }
+  return true;
+}
+export function quadArea(p) {
   let a = 0;
   for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; a += p[i].x * p[j].y - p[j].x * p[i].y; }
   return Math.abs(a) / 2;

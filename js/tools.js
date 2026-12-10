@@ -1,9 +1,11 @@
 // Alat PDF: gabung, pisah, kompres, Word/Excel → PDF, PDF → Word. Semua diproses di HP.
-import { h, $, $$, toast, busy, pickFiles, fileToImage, openPdf, renderPage, nextFrame, loadScript, shareOrDownload, fmtBytes, baseName, safeName, canvasToBlob, blobToBytes, PAPER } from './util.js';
+import { ask } from './util.js';
+import { h, $, $$, toast, busy, pickFiles, fileToImage, openPdf, renderPage, nextFrame, loadScript, shareOrDownload, fmtBytes, baseName, safeName, canvasToBlob, blobToBytes, PAPER, resolvePaper } from './util.js';
 import { all, saveDoc, setting } from './db.js';
 import { imagesToPdf, thumbFromPdf } from './pdfbuild.js';
 import { scaleToMax } from './imaging.js';
 import { icon } from './scan.js';
+import { loadEditable, unlock, lockState, protect } from './lock.js';
 import { choose } from './sign.js';
 
 const L = (p) => new URL('../lib/' + p, import.meta.url).href;
@@ -12,26 +14,258 @@ let docxGen, docxPrev;
 async function loadDocxGen() { if (!docxGen) { const old = window.docx; await loadScript(L('docx.iife.js')); docxGen = window.docx; if (old) window.docx = old; } return docxGen; }
 async function loadDocxPreview() { if (!docxPrev) { await loadScript(L('jszip.min.js')); const old = window.docx; await loadScript(L('docx-preview.min.js')); docxPrev = window.docx; if (old) window.docx = old; } return docxPrev; }
 
-const TOOLS = [
-  { id: 'gabung', title: 'Gabung', sub: 'Beberapa PDF/foto jadi satu', ic: 'merge', run: gabung },
-  { id: 'pisah', title: 'Pisah', sub: 'Ambil atau pecah halaman', ic: 'split', run: pisah },
-  { id: 'kompres', title: 'Kompres', sub: 'Perkecil untuk upload', ic: 'zip', run: kompres },
-  { id: 'word2pdf', title: 'Word → PDF', sub: '.docx jadi PDF', ic: 'word', run: word2pdf },
-  { id: 'xls2pdf', title: 'Excel → PDF', sub: '.xlsx / .xls jadi PDF', ic: 'xls', run: xls2pdf },
-  { id: 'pdf2word', title: 'PDF → Word', sub: 'Teks bisa diedit, scan dibaca OCR', ic: 'ocr', run: pdf2word },
+const GROUPS = [
+  ['Ubah isi', [
+    { title: 'Edit PDF', sub: 'Teks, tanggal, ubah tulisan, tutup, stabilo, coret', ic: 'edit', run: editPdf, hero: true },
+    { title: 'Atur & putar', sub: 'Urutkan, putar, hapus halaman', ic: 'rot', run: aturHalaman },
+    { title: 'Nomor halaman', sub: '1, 2, 3… atau Hal. 1 dari N', ic: 'num', run: nomorHalaman },
+    { title: 'Tanda air', sub: 'SALINAN, DRAFT, dll.', ic: 'stamp', run: tandaAir },
+  ]],
+  ['Gabung & ringkas', [
+    { title: 'Gabung', sub: 'PDF/foto jadi satu', ic: 'merge', run: gabung },
+    { title: 'Pisah', sub: 'Ambil atau pecah halaman', ic: 'split', run: pisah },
+    { title: 'Kompres', sub: 'Perkecil untuk upload', ic: 'zip', run: kompres, wide: true },
+  ]],
+  ['Konversi', [
+    { title: 'Word → PDF', sub: '.docx', ic: 'word', run: word2pdf },
+    { title: 'Excel → PDF', sub: '.xlsx / .xls / .csv', ic: 'xls', run: xls2pdf },
+    { title: 'PDF → Word', sub: 'Scan dibaca OCR', ic: 'ocr', run: pdf2word },
+    { title: 'PDF → JPG', sub: 'Tiap halaman jadi gambar', ic: 'img', run: pdf2jpg },
+  ]],
+  ['Keamanan', [
+    { title: 'Buka kunci', sub: 'Hapus batasan / sandi yang Anda tahu', ic: 'unlock', run: bukaKunci },
+    { title: 'Proteksi', sub: 'Kunci PDF dengan sandi', ic: 'lock', run: proteksi },
+  ]],
 ];
 
 let root, ctx;
 export function initTools(el, c) {
   root = el; ctx = c;
   root.innerHTML = '';
-  root.append(
-    h('header', { class: 'sec-head' }, h('div', {}, h('p', { class: 'eyebrow' }, 'Tanpa internet · tanpa unggah'),
-      h('h2', { class: 'display' }, 'Alat ', h('em', {}, 'kerja')))),
-    h('div', { class: 'bento' }, ...TOOLS.map((t, i) => h('button', { class: `tool t${i}`, onclick: () => t.run() },
-      h('span', { class: 'tool-ic' }, icon(t.ic)),
-      h('b', {}, t.title), h('span', { class: 'tool-sub' }, t.sub)))),
-    h('p', { class: 'note' }, 'Dokumen tidak pernah dikirim ke server. Konversi Word/Excel memakai huruf yang ada di HP, jadi tata letak bisa sedikit bergeser dari aslinya — selalu periksa hasilnya sebelum dikirim.'));
+  root.append(h('header', { class: 'sec-head' }, h('div', {}, h('p', { class: 'eyebrow' }, 'Tanpa internet · tanpa unggah'),
+    h('h2', { class: 'display' }, 'Alat ', h('em', {}, 'kerja')))));
+  for (const [g, tools] of GROUPS) {
+    root.append(h('h3', { class: 'group-t' }, g), h('div', { class: 'bento' }, ...tools.map((t) =>
+      h('button', { class: 'tool' + (t.hero ? ' hero' : '') + (t.wide ? ' wide' : ''), onclick: () => t.run() },
+        h('span', { class: 'tool-ic' }, icon(t.ic)), h('b', {}, t.title), h('span', { class: 'tool-sub' }, t.sub)))));
+  }
+  root.append(h('p', { class: 'note' }, 'Dokumen tidak pernah dikirim ke server. Konversi Word/Excel memakai huruf yang ada di HP, jadi tata letak bisa sedikit bergeser dari aslinya — selalu periksa hasilnya sebelum dikirim.'));
+}
+
+// ---------- Edit PDF ----------
+export async function editPdf(given) {
+  const [src] = given ? [given] : await pickSource({ accept: 'application/pdf', multiple: false, title: 'PDF yang diedit' });
+  if (!src) return;
+  const { openPdfEditor } = await import('./edit.js');
+  openPdfEditor({ name: src.name, bytes: src.bytes }, () => ctx.refresh?.());
+}
+
+// ---------- Atur & putar halaman ----------
+export async function aturHalaman(given) {
+  const [src] = given ? [given] : await pickSource({ accept: 'application/pdf', multiple: false, title: 'PDF yang diatur' });
+  if (!src) return;
+  busy('Membaca halaman…');
+  let pdf; try { pdf = await openPdf(src.bytes); } catch { busy(false); return toast('PDF tidak bisa dibuka', 'err'); }
+  const items = [];
+  for (let i = 0; i < pdf.numPages; i++) {
+    const p = await pdf.getPage(i + 1);
+    const vp = p.getViewport({ scale: 1 });
+    items.push({ i, rot: 0, canvas: await renderPage(p, 220 / Math.max(vp.width, vp.height)) });
+    busy('Membaca halaman…', (i + 1) / pdf.numPages);
+  }
+  pdf.destroy(); busy(false);
+  const grid = h('div', { class: 'thumbs arrange' });
+  const info = h('span', { class: 'mono' });
+  const paint = () => {
+    grid.innerHTML = '';
+    items.forEach((it, k) => {
+      it.canvas.style.transform = `rotate(${it.rot}deg)`;
+      grid.append(h('div', { class: 'arr' },
+        h('div', { class: 'arr-img' }, it.canvas),
+        h('span', { class: 'arr-n mono' }, `${k + 1}`),
+        h('div', { class: 'arr-act' },
+          h('button', { class: 'icon-btn sm', 'aria-label': 'Geser kiri', disabled: k === 0, onclick: () => { [items[k - 1], items[k]] = [items[k], items[k - 1]]; paint(); } }, '‹'),
+          h('button', { class: 'icon-btn sm', 'aria-label': 'Putar', onclick: () => { it.rot = (it.rot + 90) % 360; paint(); } }, icon('rot')),
+          h('button', { class: 'icon-btn sm', 'aria-label': 'Hapus', onclick: () => { if (items.length > 1) { items.splice(k, 1); paint(); } else toast('Sisakan minimal 1 halaman', 'err'); } }, icon('trash')),
+          h('button', { class: 'icon-btn sm', 'aria-label': 'Geser kanan', disabled: k === items.length - 1, onclick: () => { [items[k + 1], items[k]] = [items[k], items[k + 1]]; paint(); } }, '›'))));
+    });
+    info.textContent = `${items.length} halaman`;
+  };
+  const sh = h('div', { class: 'sheet full tool-sheet' });
+  sh.append(toolHead('Atur & putar halaman', sh),
+    h('div', { class: 'tool-body' },
+      h('div', { class: 'row wrap' },
+        h('button', { class: 'btn ghost sm', onclick: () => { items.forEach((it) => (it.rot = (it.rot + 90) % 360)); paint(); } }, icon('rot'), 'Putar semua'),
+        h('button', { class: 'btn ghost sm', onclick: () => { items.reverse(); paint(); } }, 'Balik urutan')),
+      grid),
+    h('div', { class: 'ed-bar' }, info, h('button', { class: 'btn primary', onclick: async () => {
+      busy('Menyusun ulang…');
+      try {
+        const { degrees } = window.PDFLib;
+        const s = await loadEditable(src.bytes);
+        const out = await window.PDFLib.PDFDocument.create();
+        const pages = await out.copyPages(s, items.map((it) => it.i));
+        pages.forEach((p, k) => { if (items[k].rot) p.setRotation(degrees((p.getRotation().angle + items[k].rot) % 360)); out.addPage(p); });
+        sh.remove();
+        await finishPdf(`${src.name} (diatur)`, await out.save());
+      } catch (e) { console.error(e); busy(false); toast('Gagal: ' + e.message, 'err'); }
+    } }, icon('check'), 'Simpan')));
+  document.body.append(sh);
+  paint();
+}
+
+// Koordinat "tampilan" (setelah rotasi halaman, asal kiri-bawah) → koordinat PDF
+function viewBox(p) {
+  const R = ((p.getRotation().angle % 360) + 360) % 360;
+  const { x: x0, y: y0, width: W, height: H } = p.getCropBox();
+  const swap = R === 90 || R === 270;
+  const map = (dx, dy) => R === 90 ? [x0 + W - dy, y0 + dx] : R === 180 ? [x0 + W - dx, y0 + H - dy] : R === 270 ? [x0 + dy, y0 + H - dx] : [x0 + dx, y0 + dy];
+  return { W: swap ? H : W, H: swap ? W : H, R, map };
+}
+
+// ---------- Nomor halaman ----------
+const NUM_FMT = [['1', (i) => `${i}`], ['Hal. 1', (i) => `Hal. ${i}`], ['1 / N', (i, n) => `${i} / ${n}`], ['Halaman 1 dari N', (i, n) => `Halaman ${i} dari ${n}`]];
+const NUM_POS = [['Bawah tengah', 'bc'], ['Bawah kanan', 'br'], ['Atas kanan', 'tr']];
+export async function nomorHalaman(given) {
+  const [src] = given ? [given] : await pickSource({ accept: 'application/pdf', multiple: false, title: 'PDF yang diberi nomor' });
+  if (!src) return;
+  const o = { fmt: 0, pos: 0, start: 1, skipFirst: false };
+  const pick = (arr, key) => h('div', { class: 'chips wrap' }, ...arr.map(([l], k) => h('button', {
+    class: 'chip' + (o[key] === k ? ' on' : ''), onclick: (e) => { o[key] = k; $$('.chip', e.target.parentNode).forEach((c) => c.classList.toggle('on', c === e.target)); },
+  }, l)));
+  const startIn = h('input', { type: 'number', value: 1, inputmode: 'numeric', min: 0 });
+  const skip = h('input', { type: 'checkbox' });
+  const sh = h('div', { class: 'sheet-bg' }, h('div', { class: 'sheet' },
+    h('p', { class: 'eyebrow' }, 'Nomor halaman'), h('h3', { class: 'res-name' }, src.name),
+    h('span', { class: 'field-l' }, 'Bentuk'), pick(NUM_FMT, 'fmt'),
+    h('span', { class: 'field-l' }, 'Posisi'), pick(NUM_POS, 'pos'),
+    h('label', { class: 'field' }, h('span', {}, 'Mulai dari angka'), startIn),
+    h('label', { class: 'check' }, skip, h('span', {}, 'Lewati halaman pertama (sampul)')),
+    h('div', { class: 'row' }, h('button', { class: 'btn ghost', onclick: () => sh.remove() }, 'Batal'),
+      h('button', { class: 'btn primary grow', onclick: async () => {
+        sh.remove(); busy('Memberi nomor…');
+        try {
+          const { StandardFonts, rgb, degrees } = window.PDFLib;
+          const doc = await loadEditable(src.bytes);
+          const font = await doc.embedFont(StandardFonts.Helvetica);
+          const pages = doc.getPages();
+          const from = skip.checked ? 1 : 0, total = pages.length - from;
+          let num = Math.max(0, parseInt(startIn.value) || 1);
+          pages.forEach((p, k) => {
+            if (k < from) return;
+            const txt = NUM_FMT[o.fmt][1](num, total + (parseInt(startIn.value) || 1) - 1); num++;
+            const size = 10, w = font.widthOfTextAtSize(txt, size);
+            const { W, H, R, map } = viewBox(p);
+            const pos = NUM_POS[o.pos][1], m = 28;
+            const dx = pos === 'bc' ? (W - w) / 2 : W - m - w;
+            const dy = pos === 'tr' ? H - m : m - size / 2;
+            const [x, y] = map(dx, dy);
+            p.drawText(txt, { x, y, size, font, color: rgb(0.15, 0.15, 0.15), rotate: degrees(R) });
+          });
+          await finishPdf(`${src.name} (bernomor)`, await doc.save());
+        } catch (e) { console.error(e); busy(false); toast('Gagal: ' + e.message, 'err'); }
+      } }, 'Terapkan'))));
+  document.body.append(sh);
+}
+
+// ---------- Tanda air ----------
+export async function tandaAir(given) {
+  const [src] = given ? [given] : await pickSource({ accept: 'application/pdf', multiple: false, title: 'PDF yang diberi tanda air' });
+  if (!src) return;
+  const o = { color: 0, op: 1 };
+  const COL = [['Abu-abu', [0.45, 0.45, 0.45]], ['Merah', [0.8, 0.15, 0.1]], ['Biru', [0.1, 0.25, 0.65]]];
+  const OP = [['Tipis', 0.12], ['Sedang', 0.2], ['Tegas', 0.32]];
+  const textIn = h('input', { value: 'SALINAN', maxlength: 40 });
+  const pick = (arr, key) => h('div', { class: 'chips wrap' }, ...arr.map(([l], k) => h('button', {
+    class: 'chip' + (o[key] === k ? ' on' : ''), onclick: (e) => { o[key] = k; $$('.chip', e.target.parentNode).forEach((c) => c.classList.toggle('on', c === e.target)); },
+  }, l)));
+  const sh = h('div', { class: 'sheet-bg' }, h('div', { class: 'sheet' },
+    h('p', { class: 'eyebrow' }, 'Tanda air'), h('h3', { class: 'res-name' }, src.name),
+    h('label', { class: 'field' }, h('span', {}, 'Tulisan'), textIn),
+    h('div', { class: 'chips wrap' }, ...['SALINAN', 'DRAFT', 'RAHASIA', 'CONTOH', 'ARSIP'].map((w) => h('button', { class: 'chip', onclick: () => (textIn.value = w) }, w))),
+    h('span', { class: 'field-l' }, 'Warna'), pick(COL, 'color'),
+    h('span', { class: 'field-l' }, 'Ketebalan'), pick(OP, 'op'),
+    h('div', { class: 'row' }, h('button', { class: 'btn ghost', onclick: () => sh.remove() }, 'Batal'),
+      h('button', { class: 'btn primary grow', onclick: async () => {
+        const text = textIn.value.trim().toUpperCase();
+        if (!text) return toast('Isi tulisan tanda air', 'err');
+        sh.remove(); busy('Memberi tanda air…');
+        try {
+          const { StandardFonts, rgb, degrees } = window.PDFLib;
+          const doc = await loadEditable(src.bytes);
+          const font = await doc.embedFont(StandardFonts.HelveticaBold);
+          const [r, g, b] = COL[o.color][1];
+          for (const p of doc.getPages()) {
+            const { W, H, R, map } = viewBox(p);
+            const ang = Math.atan2(H, W);
+            const diag = Math.hypot(W, H);
+            const size = Math.min(160, (diag * 0.72) / Math.max(1, font.widthOfTextAtSize(text, 1)));
+            const tw = font.widthOfTextAtSize(text, size), th = size * 0.7;
+            const cx = W / 2, cy = H / 2;
+            const [x, y] = map(cx - (tw / 2) * Math.cos(ang) + (th / 2) * Math.sin(ang), cy - (tw / 2) * Math.sin(ang) - (th / 2) * Math.cos(ang));
+            p.drawText(text, { x, y, size, font, color: rgb(r, g, b), opacity: OP[o.op][1], rotate: degrees((ang * 180) / Math.PI + R) });
+          }
+          await finishPdf(`${src.name} (${text.toLowerCase()})`, await doc.save());
+        } catch (e) { console.error(e); busy(false); toast('Gagal: ' + e.message, 'err'); }
+      } }, 'Terapkan'))));
+  document.body.append(sh);
+}
+
+// ---------- PDF → JPG ----------
+export async function pdf2jpg(given) {
+  const [src] = given ? [given] : await pickSource({ accept: 'application/pdf', multiple: false, title: 'PDF yang dijadikan gambar' });
+  if (!src) return;
+  try {
+    busy('Mengubah ke JPG…', 0);
+    const pdf = await openPdf(src.bytes);
+    const imgs = [];
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const c = await renderPage(await pdf.getPage(i), 150 / 72);
+      imgs.push(await canvasToBlob(c, 'image/jpeg', 0.88));
+      busy(`Mengubah halaman ${i}/${pdf.numPages}…`, i / pdf.numPages);
+    }
+    pdf.destroy();
+    const base = safeName(src.name);
+    if (imgs.length === 1) { busy(false); return resultSheet(`${base}.jpg`, `1 gambar · ${fmtBytes(imgs[0].size)}`, imgs[0], false); }
+    await loadScript(L('jszip.min.js'));
+    const zip = new window.JSZip();
+    imgs.forEach((b, i) => zip.file(`${base} - hlm ${String(i + 1).padStart(2, '0')}.jpg`, b));
+    const blob = await zip.generateAsync({ type: 'blob' });
+    busy(false);
+    resultSheet(`${base} - JPG.zip`, `${imgs.length} gambar (150 dpi) · ${fmtBytes(blob.size)}`, blob, false);
+  } catch (e) { console.error(e); busy(false); toast('Gagal: ' + e.message, 'err'); }
+}
+
+// ---------- Buka kunci & proteksi ----------
+export async function bukaKunci(given) {
+  let f = given;
+  if (!f) {
+    const [file] = await pickFiles({ accept: 'application/pdf' });
+    if (!file) return;
+    f = { name: baseName(file.name), bytes: new Uint8Array(await file.arrayBuffer()) };
+  }
+  const st = await lockState(f.bytes);
+  if (st === 'bebas') return toast('PDF ini tidak terkunci — bisa langsung dipakai', '');
+  const open = await unlock(f.bytes, f.name);
+  if (!open) return;
+  busy('Menyimpan…');
+  await finishPdf(`${f.name} (terbuka)`, open, st === 'sandi' ? ' · sandi dilepas' : ' · batasan dilepas');
+}
+
+export async function proteksi(given) {
+  const [src] = given ? [given] : await pickSource({ accept: 'application/pdf', multiple: false, title: 'PDF yang dikunci' });
+  if (!src) return;
+  const v = await ask({ title: `Kunci "${src.name}"`, ok: 'Kunci PDF', fields: [
+    { label: 'Sandi', type: 'password' }, { label: 'Ulangi sandi', type: 'password' }],
+    note: 'Catat sandinya. Tanpa sandi, PDF ini tidak bisa dibuka siapa pun, termasuk Lembar.' });
+  if (!v) return;
+  if (v[0].length < 4) return toast('Sandi minimal 4 karakter', 'err');
+  if (v[0] !== v[1]) return toast('Sandi tidak sama', 'err');
+  try {
+    const out = await protect(src.bytes, v[0]);
+    const blob = new Blob([out], { type: 'application/pdf' });
+    resultSheet(`${safeName(src.name)} (terkunci).pdf`, `Dikunci AES-256 · ${fmtBytes(blob.size)}`, blob, false, 'Versi terkunci tidak disimpan di Dokumen — langsung bagikan atau simpan ke HP.');
+  } catch (e) { console.error(e); toast('Gagal mengunci: ' + e.message, 'err'); }
 }
 
 // ---------- Pemilih sumber ----------
@@ -42,11 +276,24 @@ async function pickSource({ accept, multiple, library = true, title }) {
     if (library) opts.push(['Dari dokumen Lembar', async () => res(await pickLibrary(multiple))]);
     opts.push(['Dari file di HP', async () => {
       const fs = await pickFiles({ accept, multiple });
-      res(await Promise.all(fs.map(async (f) => ({ name: baseName(f.name), bytes: new Uint8Array(await f.arrayBuffer()), type: f.type || guessType(f.name), file: f }))));
+      const out = [];
+      for (const f of fs) {
+        let bytes = new Uint8Array(await f.arrayBuffer());
+        const type = f.type || guessType(f.name);
+        if (/pdf/.test(type)) { bytes = await openable(bytes, baseName(f.name)); if (!bytes) continue; }
+        out.push({ name: baseName(f.name), bytes, type, file: f });
+      }
+      res(out);
     }]);
     if (opts.length === 1) return opts[0][1]();
     choose(title, opts);
   });
+}
+// PDF terkunci sandi dibuka dulu (sandi diminta); batasan edit dibuka otomatis
+export async function openable(bytes, name) {
+  const st = await lockState(bytes);
+  if (st === 'bebas') return bytes;
+  return unlock(bytes, name, { quiet: true });
 }
 function guessType(n) {
   const e = n.split('.').pop().toLowerCase();
@@ -88,13 +335,14 @@ async function finishPdf(name, bytes, extra = '') {
   ctx.refresh?.();
 }
 
-function resultSheet(fname, meta, blob, inLibrary) {
+function resultSheet(fname, meta, blob, inLibrary, note) {
   const sh = h('div', { class: 'sheet-bg', onclick: (e) => { if (e.target === sh) sh.remove(); } },
     h('div', { class: 'sheet' },
       h('p', { class: 'eyebrow ok' }, 'Selesai'),
       h('h3', { class: 'res-name' }, fname),
       h('p', { class: 'muted mono' }, meta),
       inLibrary ? h('p', { class: 'muted' }, 'Sudah tersimpan di Dokumen.') : null,
+      note ? h('p', { class: 'muted small' }, note) : null,
       h('div', { class: 'row' },
         h('button', { class: 'btn ghost', onclick: () => sh.remove() }, 'Tutup'),
         h('button', { class: 'btn primary grow', onclick: () => shareOrDownload(blob, fname) }, icon('share'), 'Bagikan / simpan'))));
@@ -122,7 +370,7 @@ async function gabung() {
     try {
       const { PDFDocument } = window.PDFLib;
       const out = await PDFDocument.create();
-      const paper = (await setting('paper')) || 'A4';
+      const paper = (await setting('paper2')) || 'A4';
       for (let i = 0; i < items.length; i++) {
         busy(`Menggabungkan ${i + 1}/${items.length}…`, i / items.length);
         const it = items[i];
@@ -132,7 +380,7 @@ async function gabung() {
           const c = scaleToMax(bmp, 2400);
           bytes = await imagesToPdf([{ canvas: toCanvas(c) }], { paper, margin: 10 });
         }
-        const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
+        const src = await loadEditable(bytes);
         const pages = await out.copyPages(src, src.getPageIndices());
         pages.forEach((p) => out.addPage(p));
       }
@@ -193,7 +441,7 @@ async function pisah() {
     if (!sel.size) return toast('Pilih halaman dulu', 'err');
     busy('Mengambil halaman…');
     const { PDFDocument } = window.PDFLib;
-    const s = await PDFDocument.load(src.bytes, { ignoreEncryption: true });
+    const s = await loadEditable(src.bytes);
     const out = await PDFDocument.create();
     (await out.copyPages(s, [...sel].sort((a, b) => a - b))).forEach((p) => out.addPage(p));
     const res = await out.save();
@@ -205,7 +453,7 @@ async function pisah() {
     busy('Memecah halaman…');
     await loadScript(L('jszip.min.js'));
     const { PDFDocument } = window.PDFLib;
-    const s = await PDFDocument.load(src.bytes, { ignoreEncryption: true });
+    const s = await loadEditable(src.bytes);
     const zip = new window.JSZip();
     for (const i of idx) {
       const out = await PDFDocument.create();
@@ -379,7 +627,7 @@ export async function xls2pdf(given) {
     const wb = window.XLSX.read(src.bytes, { type: 'array', cellStyles: true, cellDates: true });
     const { PDFDocument } = window.PDFLib;
     const out = await PDFDocument.create();
-    const paper = PAPER[(await setting('paper')) || 'A4'];
+    const paper = resolvePaper((await setting('paper2')) || 'A4');
     let count = 0;
     for (const name of wb.SheetNames) {
       const ws = wb.Sheets[name];

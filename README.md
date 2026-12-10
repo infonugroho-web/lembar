@@ -1,4 +1,4 @@
-# Lembar — Scan & TTD tanpa batas (v0.1.0)
+# Lembar — Scan & TTD tanpa batas (v0.2.0)
 
 Pengganti Adobe Scan + Acrobat (ttd) + iLovePDF untuk kerja harian. 100% offline: dokumen, tanda tangan, dan cap tidak pernah keluar dari HP.
 
@@ -6,6 +6,14 @@ Pengganti Adobe Scan + Acrobat (ttd) + iLovePDF untuk kerja harian. 100% offline
 - **Scan tanpa batas**: kamera / galeri, deteksi tepi kertas otomatis, luruskan perspektif, 4 filter (Dokumen, Asli, Abu-abu, Hitam-putih), atur sudut manual, putar, urutkan, hapus. Semua halaman dipasang di kertas **A4 atau Letter yang sama ukurannya**. Tanpa watermark.
 - **TTD / Paraf / Cap**: masing-masing **maks. 3 sampel**. Dibuat dengan menggambar di layar atau foto dari kertas (latar otomatis transparan, pilihan tinta asli/hitam/biru). Tempel ke PDF mana saja: geser, ubah ukuran, paraf bisa disalin ke semua halaman.
 - **Alat**: Gabung (PDF + foto), Pisah (ambil halaman / pecah per halaman ZIP), Kompres (3 level), Word → PDF (.docx), Excel → PDF (.xlsx/.xls/.csv), PDF → Word (teks + OCR Bahasa Indonesia untuk PDF hasil scan).
+
+## Baru di v0.2
+- **Scan otomatis**: kamera di dalam aplikasi, garis tepi kertas tampil langsung, jepret sendiri saat kertas terdeteksi & HP diam (bisa dimatikan → Manual), tombol lampu kilat.
+- **Ukuran kertas**: Otomatis (tebak A4/F4/Letter/Legal dari bentuk kertas), A4, F4, Letter, Legal, A5, Custom (mm).
+- **Edit PDF**: teks, tanggal, ubah tulisan (tutup + ketik ulang), kotak tutup, stabilo, coretan, gambar/logo.
+- **Atur & putar**, **Nomor halaman**, **Tanda air**, **PDF → JPG**.
+- **Buka kunci** (batasan, atau sandi yang diketahui) & **Proteksi** (AES-256) memakai qpdf (WebAssembly).
+- Menerima file dari menu **Bagikan** Android.
 
 ## Batasan yang perlu diketahui
 - Word/Excel → PDF dirender di HP memakai huruf yang tersedia di Android. Tata letak bisa sedikit bergeser dari aslinya, dan teks hasilnya berupa gambar (tidak bisa diblok).
@@ -23,7 +31,7 @@ js/pdfbuild.js gambar → PDF ukuran seragam
 js/sign.js     slot ttd/paraf/cap + penempel ke PDF
 js/tools.js    gabung, pisah, kompres, konversi
 js/db.js       IndexedDB
-lib/           pdf-lib, pdf.js, docx-preview, docx, SheetJS, html2canvas, tesseract (+ data ind/eng)
+lib/           qpdf (wasm), pdf-lib, pdf.js, docx-preview, docx, SheetJS, html2canvas, tesseract (+ data ind/eng)
 ```
 
 ## Menjalankan
