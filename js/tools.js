@@ -233,8 +233,8 @@ function compact(arr) {
 
 // ---------- Kompres ----------
 const LEVELS = { ringan: { dpi: 150, q: 0.72, label: 'Ringan', d: 'Tetap tajam' }, sedang: { dpi: 120, q: 0.58, label: 'Sedang', d: 'Seimbang' }, kuat: { dpi: 90, q: 0.45, label: 'Kuat', d: 'Sekecil mungkin' } };
-async function kompres() {
-  const [src] = await pickSource({ accept: 'application/pdf', multiple: false, title: 'PDF yang dikompres' });
+export async function kompres(given) {
+  const [src] = given ? [given] : await pickSource({ accept: 'application/pdf', multiple: false, title: 'PDF yang dikompres' });
   if (!src) return;
   let lvl = 'sedang';
   const sh = h('div', { class: 'sheet-bg' }, h('div', { class: 'sheet' },
@@ -327,8 +327,8 @@ function snap(el, scale) {
 }
 
 // ---------- Word → PDF ----------
-async function word2pdf() {
-  const [src] = await pickSource({ accept: '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document', multiple: false, library: false, title: 'File Word' });
+export async function word2pdf(given) {
+  const [src] = given ? [given] : await pickSource({ accept: '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document', multiple: false, library: false, title: 'File Word' });
   if (!src) return;
   if (!/docx|wordprocessingml/.test(src.type + (src.file?.name || ''))) {
     return toast('Hanya mendukung .docx. File .doc lama: buka & simpan ulang sebagai .docx dulu.', 'err');
@@ -370,8 +370,8 @@ async function word2pdf() {
 }
 
 // ---------- Excel → PDF ----------
-async function xls2pdf() {
-  const [src] = await pickSource({ accept: '.xlsx,.xls,.csv,.ods', multiple: false, library: false, title: 'File Excel' });
+export async function xls2pdf(given) {
+  const [src] = given ? [given] : await pickSource({ accept: '.xlsx,.xls,.csv,.ods', multiple: false, library: false, title: 'File Excel' });
   if (!src) return;
   try {
     busy('Membaca spreadsheet…');
@@ -420,8 +420,8 @@ async function xls2pdf() {
 function escapeHtml(s) { return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
 // ---------- PDF → Word ----------
-async function pdf2word() {
-  const [src] = await pickSource({ accept: 'application/pdf', multiple: false, title: 'PDF yang dijadikan Word' });
+export async function pdf2word(given) {
+  const [src] = given ? [given] : await pickSource({ accept: 'application/pdf', multiple: false, title: 'PDF yang dijadikan Word' });
   if (!src) return;
   let ocrWorker;
   try {

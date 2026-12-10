@@ -1,5 +1,5 @@
 // Service worker Lembar — semua aset disimpan supaya jalan 100% offline
-const V = 'lembar-v0.1.0';
+const V = 'lembar-v0.1.1';
 const CORE = [
 "./",
 "./fonts/bricolage.woff2",
@@ -60,9 +60,26 @@ self.addEventListener('install', (e) => {
   }).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== V).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== V && k !== 'lembar-share').map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', (e) => {
+  const url = new URL(e.request.url);
+  // Menerima file dari menu "Bagikan" Android
+  if (e.request.method === 'POST' && url.pathname.endsWith('/share-target')) {
+    e.respondWith((async () => {
+      try {
+        const form = await e.request.formData();
+        const files = form.getAll('files').filter((f) => f && f.size);
+        const c = await caches.open('lembar-share');
+        let i = 0;
+        for (const f of files) {
+          await c.put(new Request(`./__shared/${Date.now()}-${i++}`), new Response(f, { headers: { 'content-type': f.type || 'application/octet-stream', 'x-name': encodeURIComponent(f.name || 'dokumen') } }));
+        }
+      } catch (err) { /* tetap buka aplikasi */ }
+      return Response.redirect('./?shared=1', 303);
+    })());
+    return;
+  }
   if (e.request.method !== 'GET') return;
   e.respondWith(caches.match(e.request, { ignoreSearch: true }).then((hit) => hit || fetch(e.request).then((res) => {
     if (res.ok && new URL(e.request.url).origin === location.origin) { const cp = res.clone(); caches.open(V).then((c) => c.put(e.request, cp)); }

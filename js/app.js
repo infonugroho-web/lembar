@@ -1,12 +1,12 @@
 // Lembar — kerangka aplikasi, navigasi & daftar dokumen
 import { h, $, $$, toast, busy, fmtBytes, fmtDate, shareOrDownload, pickFiles, baseName, openPdf, renderPage, safeName } from './util.js';
 import { all, put, del, saveDoc, persist } from './db.js';
-import { initScan, icon, scanCount } from './scan.js';
+import { initScan, icon, scanCount, addImages } from './scan.js';
 import { initMarks, openSigner, choose } from './sign.js';
-import { initTools, pickLibrary } from './tools.js';
+import { initTools, pickLibrary, word2pdf, xls2pdf, pdf2word, kompres } from './tools.js';
 import { thumbFromPdf } from './pdfbuild.js';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.1.1';
 
 const views = {
   dokumen: $('#v-dokumen'), scan: $('#v-scan'), ttd: $('#v-ttd'), alat: $('#v-alat'),
@@ -125,12 +125,75 @@ async function signFlow() {
   ]);
 }
 
+// ---------- File dari aplikasi lain (Bagikan ke Lembar / Buka dengan) ----------
+async function receiveFiles(files) {
+  if (!files.length) return;
+  const pdfs = files.filter((f) => /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name));
+  const imgs = files.filter((f) => f.type.startsWith('image/'));
+  const word = files.find((f) => /\.docx$/i.test(f.name) || /wordprocessingml/.test(f.type));
+  const xls = files.find((f) => /\.(xlsx|xls|csv|ods)$/i.test(f.name) || /spreadsheet|ms-excel|csv/.test(f.type));
+  if (imgs.length) { go('scan'); await addImages(imgs); toast(`${imgs.length} foto masuk ke sesi scan`); }
+  if (word) {
+    choose(word.name, [['Ubah jadi PDF', async () => word2pdf({ name: baseName(word.name), bytes: new Uint8Array(await word.arrayBuffer()), type: word.type || 'docx', file: word })]]);
+  }
+  if (xls) {
+    choose(xls.name, [['Ubah jadi PDF', async () => xls2pdf({ name: baseName(xls.name), bytes: new Uint8Array(await xls.arrayBuffer()), type: xls.type, file: xls })]]);
+  }
+  let last;
+  for (const f of pdfs) {
+    busy(`Membuka ${f.name}…`);
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    const { thumb, pages } = await thumbFromPdf(bytes);
+    if (!pages) { toast(`${f.name} tidak bisa dibuka (mungkin terkunci sandi)`, 'err'); continue; }
+    last = await saveDoc({ name: safeName(baseName(f.name)), bytes, pages, thumb });
+  }
+  busy(false);
+  if (last) {
+    go('dokumen');
+    const d = last, b = async () => ({ name: d.name, bytes: await docBytes(d), type: 'application/pdf' });
+    choose(`${d.name} · ${d.pages} hlm`, [
+      ['Tanda tangani / paraf / cap', async () => openSigner({ name: d.name, bytes: await docBytes(d) }, () => renderLibrary())],
+      ['Lihat', () => viewDoc(d)],
+      ['Kompres', async () => kompres(await b())],
+      ['Jadikan Word', async () => pdf2word(await b())],
+      ['Bagikan', () => shareOrDownload(d.blob, `${d.name}.pdf`)],
+    ]);
+  }
+}
+
+async function takeShared() {
+  if (!new URLSearchParams(location.search).has('shared')) return;
+  history.replaceState(null, '', location.pathname);
+  try {
+    const c = await caches.open('lembar-share');
+    const keys = await c.keys();
+    const files = [];
+    for (const k of keys) {
+      const r = await c.match(k);
+      const blob = await r.blob();
+      files.push(new File([blob], decodeURIComponent(r.headers.get('x-name') || 'dokumen'), { type: blob.type }));
+      await c.delete(k);
+    }
+    if (!files.length) return toast('File yang dibagikan tidak terbaca, coba lagi', 'err');
+    await receiveFiles(files);
+  } catch (e) { console.error(e); toast('Gagal menerima file', 'err'); }
+}
+
+// "Buka dengan" (didukung di Chrome desktop & versi APK)
+if ('launchQueue' in window) {
+  window.launchQueue.setConsumer(async (p) => {
+    if (!p.files?.length) return;
+    receiveFiles(await Promise.all(p.files.map((h) => h.getFile())));
+  });
+}
+
 // ---------- Mulai ----------
 initScan(views.scan, { onSaved: () => go('dokumen') });
 initMarks(views.ttd);
 initTools(views.alat, { refresh: () => {} });
 go('dokumen');
 persist();
+takeShared();
 $('#ver').textContent = 'v' + VERSION;
 
 window.addEventListener('beforeunload', (e) => { if (scanCount()) { e.preventDefault(); e.returnValue = ''; } });

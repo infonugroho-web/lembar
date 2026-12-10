@@ -19,8 +19,11 @@ export async function initScan(el, opts) {
 
 export function scanCount() { return S.pages.length; }
 
-async function addFrom(capture) {
-  const files = await pickFiles({ accept: 'image/*', multiple: !capture, capture: capture ? 'environment' : undefined });
+// Dipakai juga saat foto dibagikan dari aplikasi lain
+export async function addImages(files) { await addFrom(false, files); }
+
+async function addFrom(capture, given) {
+  const files = given || await pickFiles({ accept: 'image/*', multiple: !capture, capture: capture ? 'environment' : undefined });
   if (!files.length) return;
   for (let i = 0; i < files.length; i++) {
     busy(`Mengolah halaman ${S.pages.length + 1}…`, files.length > 1 ? i / files.length : null);
