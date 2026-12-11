@@ -7,7 +7,7 @@ import { openable } from './tools.js';
 import { initTools, pickLibrary, word2pdf, xls2pdf, pdf2word, kompres, editPdf, aturHalaman, nomorHalaman, tandaAir, pdf2jpg, proteksi } from './tools.js';
 import { thumbFromPdf } from './pdfbuild.js';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.2.1';
 
 const views = {
   dokumen: $('#v-dokumen'), scan: $('#v-scan'), ttd: $('#v-ttd'), alat: $('#v-alat'),
@@ -24,42 +24,74 @@ $$('.nav-b').forEach((b) => b.addEventListener('click', () => go(b.dataset.v)));
 
 // ---------- Dokumen ----------
 let query = '';
+const SORTS = [
+  ['baru', 'Terbaru', (a, b) => b.created - a.created],
+  ['lama', 'Terlama', (a, b) => a.created - b.created],
+  ['besar', 'Terbesar', (a, b) => b.size - a.size],
+  ['kecil', 'Terkecil', (a, b) => a.size - b.size],
+  ['nama', 'Nama A–Z', (a, b) => a.name.localeCompare(b.name, 'id', { numeric: true, sensitivity: 'base' })],
+];
+let sortBy = (() => { try { return localStorage.getItem('lembar-sort') || 'baru'; } catch { return 'baru'; } })();
+
 async function renderLibrary() {
   const el = views.dokumen;
-  const docs = (await all('docs')).sort((a, b) => b.created - a.created);
+  const docs = await all('docs');
   const total = docs.reduce((a, d) => a + d.size, 0);
   el.innerHTML = '';
   el.append(h('header', { class: 'hero' },
     h('p', { class: 'eyebrow' }, 'Lembar · scan & ttd tanpa batas'),
     h('h1', { class: 'display xl' }, h('span', { class: 'big-num' }, String(docs.length).padStart(2, '0')), h('span', { class: 'hero-l' }, 'dokumen', h('br'), 'tersimpan')),
     h('p', { class: 'muted mono small' }, `${fmtBytes(total)} · hanya di HP ini`)));
-  el.append(h('div', { class: 'quick' },
-    h('button', { class: 'q q-scan', onclick: () => go('scan') }, icon('cam'), h('b', {}, 'Scan'), h('span', {}, 'kertas jadi PDF')),
-    h('button', { class: 'q', onclick: importPdf }, icon('doc'), h('b', {}, 'Impor'), h('span', {}, 'PDF dari HP')),
-    h('button', { class: 'q', onclick: signFlow }, icon('pen'), h('b', {}, 'Tanda tangani'), h('span', {}, 'PDF apa saja'))));
+  const impor = h('button', { class: 'btn ghost sm impor', onclick: importPdf }, icon('dl'), 'Impor PDF');
   if (!docs.length) {
     el.append(h('div', { class: 'empty frame' }, h('i'), h('i'), h('i'), h('i'),
-      h('p', {}, 'Belum ada dokumen. Mulai dari ', h('b', {}, 'Scan'), ' atau impor PDF yang sudah ada.')));
+      h('p', {}, 'Belum ada dokumen. Ketuk ', h('b', {}, 'Scan'), ' di bawah, atau impor PDF yang sudah ada di HP.'), impor));
     return;
   }
-  if (docs.length > 6) {
-    el.append(h('label', { class: 'search' }, h('input', { type: 'search', placeholder: 'Cari nama dokumen', value: query, oninput: (e) => { query = e.target.value; paint(); } })));
-  }
+  const search = h('input', { type: 'search', placeholder: 'Cari dokumen…', value: query, enterkeyhint: 'search',
+    oninput: (e) => { query = e.target.value; paint(); } });
+  const count = h('span', { class: 'mono muted small' });
+  const sortRow = h('div', { class: 'chips sort-chips', role: 'radiogroup', 'aria-label': 'Urutkan' }, ...SORTS.map(([id, label]) =>
+    h('button', { class: 'chip sm' + (sortBy === id ? ' on' : ''), role: 'radio', 'aria-checked': sortBy === id, onclick: () => {
+      sortBy = id; try { localStorage.setItem('lembar-sort', id); } catch {}
+      $$('.chip', sortRow).forEach((c, k) => { const on = SORTS[k][0] === id; c.classList.toggle('on', on); c.setAttribute('aria-checked', on); });
+      paint();
+    } }, label)));
+  el.append(
+    h('div', { class: 'lib-tools' },
+      h('label', { class: 'search' }, h('span', { class: 'search-ic', 'aria-hidden': 'true' }, icon('search')), search),
+      impor),
+    h('div', { class: 'lib-sort' }, sortRow, count));
   const list = h('div', { class: 'doc-list' });
   el.append(list);
   const paint = () => {
     list.innerHTML = '';
-    const q = query.toLowerCase();
-    docs.filter((d) => !q || d.name.toLowerCase().includes(q)).forEach((d, i) => list.append(
+    // Semua kata kunci harus ada di nama (urutan bebas, tanpa beda huruf besar/kecil)
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const shown = docs.filter((d) => { const n = d.name.toLowerCase(); return words.every((w) => n.includes(w)); })
+      .sort(SORTS.find((s) => s[0] === sortBy)[2]);
+    count.textContent = words.length ? `${shown.length} dari ${docs.length}` : '';
+    if (!shown.length) list.append(h('p', { class: 'empty-q muted' }, `Tidak ada dokumen dengan kata "${query.trim()}".`));
+    shown.forEach((d, i) => list.append(
       h('button', { class: 'doc', style: `--d:${Math.min(i, 8) * 30}ms`, onclick: () => docActions(d) },
         h('span', { class: 'doc-th' }, d.thumb ? h('img', { src: d.thumb, alt: '', loading: 'lazy' }) : h('span', { class: 'ph' }, 'PDF')),
         h('span', { class: 'doc-meta' },
-          h('b', { class: 'ell' }, d.name),
+          h('b', { class: 'ell' }, mark(d.name, words)),
           h('span', { class: 'mono muted small' }, `${d.pages} hlm · ${fmtBytes(d.size)}`),
           h('span', { class: 'muted small' }, fmtDate(d.created))),
         h('span', { class: 'chev' }, '›'))));
   };
   paint();
+}
+
+// Sorot kata kunci di nama dokumen
+function mark(name, words) {
+  if (!words.length) return name;
+  const esc = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const parts = name.split(new RegExp(`(${esc.join('|')})`, 'gi'));
+  const f = document.createDocumentFragment();
+  parts.forEach((p, i) => f.append(i % 2 ? h('mark', {}, p) : p));
+  return f;
 }
 
 async function docBytes(d) { return new Uint8Array(await d.blob.arrayBuffer()); }

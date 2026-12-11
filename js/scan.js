@@ -312,6 +312,7 @@ export function icon(name) {
     zip: 'M6 3h8l4 4v14H6z M10 7h2 M10 10h2 M10 13h2 M10 16h2v2h-2z',
     word: 'M6 3h8l4 4v14H6z M8.5 11l1.5 6 2-5 2 5 1.5-6',
     xls: 'M6 3h8l4 4v14H6z M9 11l6 7 M15 11l-6 7',
+    search: 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13z M15.5 15.5L20 20',
     num: 'M5 4h6v6H5z M13 4h6v6h-6z M5 14h6v6H5z M13 14h6v6h-6z',
     lock: 'M6 11h12v9H6z M8.5 11V8a3.5 3.5 0 0 1 7 0v3',
     unlock: 'M6 11h12v9H6z M8.5 11V8a3.5 3.5 0 0 1 6.8-1.2',
