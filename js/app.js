@@ -6,14 +6,23 @@ import { initMarks, openSigner, choose } from './sign.js';
 import { openable } from './tools.js';
 import { initTools, pickLibrary, word2pdf, xls2pdf, pdf2word, kompres, editPdf, aturHalaman, nomorHalaman, tandaAir, pdf2jpg, proteksi } from './tools.js';
 import { thumbFromPdf } from './pdfbuild.js';
+import { pushEntry, popEntry } from './nav.js';
+import { loadEditable } from './lock.js';
 
-export const VERSION = '0.2.1';
+export const VERSION = '0.2.2';
 
 const views = {
   dokumen: $('#v-dokumen'), scan: $('#v-scan'), ttd: $('#v-ttd'), alat: $('#v-alat'),
 };
 
-function go(name) {
+let viewEntry = null;
+function go(name, fromBack) {
+  // Tab selain Dokumen tercatat di riwayat → gestur kembali membawa ke Dokumen dulu
+  if (!fromBack) {
+    if (name !== 'dokumen' && !viewEntry) { viewEntry = { back: () => { viewEntry = null; go('dokumen', true); } }; pushEntry(viewEntry); }
+    else if (name === 'dokumen' && viewEntry) { const e = viewEntry; viewEntry = null; popEntry(e); }
+  }
+  if (name !== 'dokumen') exitSelect(true);
   for (const [k, v] of Object.entries(views)) v.hidden = k !== name;
   $$('.nav-b').forEach((b) => b.classList.toggle('on', b.dataset.v === name));
   document.body.dataset.view = name;
@@ -24,6 +33,22 @@ $$('.nav-b').forEach((b) => b.addEventListener('click', () => go(b.dataset.v)));
 
 // ---------- Dokumen ----------
 let query = '';
+let selected = null;   // Set id dokumen saat mode pilih
+let selEntry = null;
+function enterSelect(id) {
+  selected = new Set([id]);
+  selEntry = { back: () => { selEntry = null; exitSelect(true); } };
+  pushEntry(selEntry);
+  renderLibrary();
+}
+function exitSelect(fromBack) {
+  if (!selected) return;
+  selected = null;
+  if (!fromBack && selEntry) { const e = selEntry; selEntry = null; popEntry(e); }
+  selEntry = null;
+  $('.sel-bar')?.remove();
+  if (!views.dokumen.hidden) renderLibrary();
+}
 const SORTS = [
   ['baru', 'Terbaru', (a, b) => b.created - a.created],
   ['lama', 'Terlama', (a, b) => a.created - b.created],
@@ -57,31 +82,120 @@ async function renderLibrary() {
       $$('.chip', sortRow).forEach((c, k) => { const on = SORTS[k][0] === id; c.classList.toggle('on', on); c.setAttribute('aria-checked', on); });
       paint();
     } }, label)));
-  el.append(
-    h('div', { class: 'lib-tools' },
+  const selInfo = h('b', { class: 'sel-n' });
+  const selAll = h('button', { class: 'btn text' });
+  el.append(selected
+    ? h('div', { class: 'lib-tools sel-head' },
+      h('button', { class: 'icon-btn', 'aria-label': 'Batal pilih', onclick: () => exitSelect() }, icon('x')), selInfo, selAll)
+    : h('div', { class: 'lib-tools' },
       h('label', { class: 'search' }, h('span', { class: 'search-ic', 'aria-hidden': 'true' }, icon('search')), search),
       impor),
     h('div', { class: 'lib-sort' }, sortRow, count));
-  const list = h('div', { class: 'doc-list' });
+  if (!selected) el.append(h('p', { class: 'lib-tip muted small' }, 'Tekan lama dokumen untuk memilih beberapa sekaligus.'));
+  const list = h('div', { class: 'doc-list' + (selected ? ' selecting' : '') });
   el.append(list);
+  let words = [];
   const paint = () => {
     list.innerHTML = '';
     // Semua kata kunci harus ada di nama (urutan bebas, tanpa beda huruf besar/kecil)
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    words = query.toLowerCase().split(/\s+/).filter(Boolean);
     const shown = docs.filter((d) => { const n = d.name.toLowerCase(); return words.every((w) => n.includes(w)); })
       .sort(SORTS.find((s) => s[0] === sortBy)[2]);
     count.textContent = words.length ? `${shown.length} dari ${docs.length}` : '';
     if (!shown.length) list.append(h('p', { class: 'empty-q muted' }, `Tidak ada dokumen dengan kata "${query.trim()}".`));
-    shown.forEach((d, i) => list.append(
-      h('button', { class: 'doc', style: `--d:${Math.min(i, 8) * 30}ms`, onclick: () => docActions(d) },
+    shown.forEach((d, i) => list.append(docRow(d, i, shown)));
+    syncSel(shown);
+  };
+  const syncSel = (shown) => {
+    if (!selected) return;
+    const n = selected.size;
+    selInfo.textContent = `${n} dipilih`;
+    const allOn = shown.length && shown.every((d) => selected.has(d.id));
+    selAll.textContent = allOn ? 'Batal semua' : 'Pilih semua';
+    selAll.onclick = () => { shown.forEach((d) => (allOn ? selected.delete(d.id) : selected.add(d.id))); paint(); };
+    // urutan sesuai tampilan (dipakai juga untuk urutan Gabung)
+    selBar([...docs].sort(SORTS.find((s) => s[0] === sortBy)[2]).filter((d) => selected.has(d.id)));
+  };
+  const docRow = (d, i, shown) => {
+    const on = selected?.has(d.id);
+    const row = h('button', { class: 'doc' + (on ? ' on' : ''), style: `--d:${Math.min(i, 8) * 30}ms`, 'aria-pressed': selected ? String(!!on) : null },
+        selected ? h('span', { class: 'doc-check', 'aria-hidden': 'true' }, on ? '✓' : '') : null,
         h('span', { class: 'doc-th' }, d.thumb ? h('img', { src: d.thumb, alt: '', loading: 'lazy' }) : h('span', { class: 'ph' }, 'PDF')),
         h('span', { class: 'doc-meta' },
           h('b', { class: 'ell' }, mark(d.name, words)),
           h('span', { class: 'mono muted small' }, `${d.pages} hlm · ${fmtBytes(d.size)}`),
           h('span', { class: 'muted small' }, fmtDate(d.created))),
-        h('span', { class: 'chev' }, '›'))));
+        selected ? null : h('span', { class: 'chev' }, '›'));
+    // Tekan lama → mode pilih; ketuk → buka menu (atau centang saat mode pilih)
+    let timer = null, startXY = null, longed = false;
+    row.addEventListener('pointerdown', (e) => {
+      longed = false; startXY = [e.clientX, e.clientY];
+      if (selected) return;
+      timer = setTimeout(() => { longed = true; navigator.vibrate?.(25); enterSelect(d.id); }, 480);
+    });
+    const cancel = () => { clearTimeout(timer); timer = null; };
+    row.addEventListener('pointermove', (e) => { if (startXY && Math.hypot(e.clientX - startXY[0], e.clientY - startXY[1]) > 10) cancel(); });
+    row.addEventListener('pointerup', cancel); row.addEventListener('pointercancel', cancel); row.addEventListener('pointerleave', cancel);
+    row.addEventListener('contextmenu', (e) => e.preventDefault());
+    row.addEventListener('click', () => {
+      if (longed) return;
+      if (!selected) return docActions(d);
+      selected.has(d.id) ? selected.delete(d.id) : selected.add(d.id);
+      if (!selected.size) return exitSelect();
+      row.classList.toggle('on', selected.has(d.id));
+      row.querySelector('.doc-check').textContent = selected.has(d.id) ? '✓' : '';
+      syncSel(shown);
+    });
+    return row;
   };
   paint();
+}
+
+// Bilah aksi untuk dokumen terpilih
+function selBar(chosen) {
+  let bar = $('.sel-bar');
+  if (!bar) { bar = h('div', { class: 'sel-bar' }); document.body.append(bar); }
+  bar.innerHTML = '';
+  const total = chosen.reduce((a, d) => a + d.size, 0);
+  bar.append(
+    h('span', { class: 'mono small sel-size' }, fmtBytes(total)),
+    h('button', { class: 'sb', disabled: !chosen.length, onclick: () => shareMany(chosen) }, icon('share'), 'Bagikan'),
+    h('button', { class: 'sb', disabled: chosen.length < 2, onclick: () => mergeMany(chosen) }, icon('merge'), 'Gabung'),
+    h('button', { class: 'sb danger', disabled: !chosen.length, onclick: () => deleteMany(chosen) }, icon('trash'), 'Hapus'));
+}
+
+async function deleteMany(chosen) {
+  const n = chosen.length;
+  if (!(await confirmBox(`Hapus ${n} dokumen (${fmtBytes(chosen.reduce((a, d) => a + d.size, 0))})? Tidak bisa dibatalkan.`, `Hapus ${n}`, true))) return;
+  for (const d of chosen) await del('docs', d.id);
+  toast(`${n} dokumen dihapus`);
+  exitSelect();
+}
+
+async function shareMany(chosen) {
+  const files = chosen.map((d) => new File([d.blob], `${d.name}.pdf`, { type: 'application/pdf' }));
+  if (navigator.canShare?.({ files })) {
+    try { await navigator.share({ files }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  for (const d of chosen) await shareOrDownload(d.blob, `${d.name}.pdf`);
+}
+
+async function mergeMany(chosen) {
+  try {
+    busy('Menggabungkan…', 0);
+    const out = await window.PDFLib.PDFDocument.create();
+    for (let i = 0; i < chosen.length; i++) {
+      const src = await loadEditable(await docBytes(chosen[i]), chosen[i].name);
+      (await out.copyPages(src, src.getPageIndices())).forEach((p) => out.addPage(p));
+      busy('Menggabungkan…', (i + 1) / chosen.length);
+    }
+    const bytes = await out.save();
+    const { thumb, pages } = await thumbFromPdf(bytes);
+    const doc = await saveDoc({ name: safeName(`${chosen[0].name} (gabungan ${chosen.length})`), bytes, pages, thumb });
+    busy(false);
+    toast(`Digabung: ${doc.name}.pdf · ${pages} hlm`);
+    exitSelect();
+  } catch (e) { console.error(e); busy(false); toast('Gagal menggabung: ' + e.message, 'err'); }
 }
 
 // Sorot kata kunci di nama dokumen

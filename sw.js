@@ -1,5 +1,5 @@
 // Service worker Lembar — semua aset disimpan supaya jalan 100% offline
-const V = 'lembar-v0.2.1';
+const V = 'lembar-v0.2.2';
 const CORE = [
 "./",
 "./fonts/bricolage.woff2",
@@ -15,6 +15,7 @@ const CORE = [
 "./js/edit.js",
 "./js/imaging.js",
 "./js/lock.js",
+"./js/nav.js",
 "./js/pdfbuild.js",
 "./js/scan.js",
 "./js/sign.js",
