@@ -1,4 +1,5 @@
 // Lembar — kerangka aplikasi, navigasi & daftar dokumen
+import { ANDROID, shareFiles, downloadBlob } from './util.js';
 import { h, $, $$, toast, busy, fmtBytes, fmtDate, shareOrDownload, pickFiles, baseName, openPdf, renderPage, safeName, ask, confirmBox } from './util.js';
 import { all, put, del, saveDoc, persist } from './db.js';
 import { initScan, icon, scanCount, addImages } from './scan.js';
@@ -9,7 +10,7 @@ import { thumbFromPdf } from './pdfbuild.js';
 import { pushEntry, popEntry } from './nav.js';
 import { loadEditable } from './lock.js';
 
-export const VERSION = '0.2.2';
+export const VERSION = '0.3.0';
 
 const views = {
   dokumen: $('#v-dokumen'), scan: $('#v-scan'), ttd: $('#v-ttd'), alat: $('#v-alat'),
@@ -173,11 +174,9 @@ async function deleteMany(chosen) {
 }
 
 async function shareMany(chosen) {
-  const files = chosen.map((d) => new File([d.blob], `${d.name}.pdf`, { type: 'application/pdf' }));
-  if (navigator.canShare?.({ files })) {
-    try { await navigator.share({ files }); return; } catch (e) { if (e.name === 'AbortError') return; }
-  }
-  for (const d of chosen) await shareOrDownload(d.blob, `${d.name}.pdf`);
+  busy('Menyiapkan file…');
+  try { await shareFiles(chosen.map((d) => ({ blob: d.blob, name: `${d.name}.pdf` }))); }
+  finally { busy(false); }
 }
 
 async function mergeMany(chosen) {
@@ -213,7 +212,8 @@ async function srcOf(d) { return { name: d.name, bytes: await docBytes(d), type:
 
 function docActions(d) {
   choose(d.name, [
-    ['Bagikan / simpan ke HP', () => shareOrDownload(d.blob, `${d.name}.pdf`)],
+    [ANDROID ? 'Bagikan' : 'Bagikan / simpan ke HP', () => shareOrDownload(d.blob, `${d.name}.pdf`)],
+    ...(ANDROID ? [['Simpan ke folder Download', () => downloadBlob(d.blob, `${d.name}.pdf`)]] : []),
     ['Lihat', () => viewDoc(d)],
     ['Tanda tangani / paraf / cap', async () => openSigner({ name: d.name, bytes: await docBytes(d) }, () => renderLibrary())],
     ['Edit (teks, tanggal, tutup, coret)', async () => editPdf(await srcOf(d))],
@@ -342,6 +342,29 @@ async function takeShared() {
   } catch (e) { console.error(e); toast('Gagal menerima file', 'err'); }
 }
 
+// Versi APK: file dari "Buka dengan" / "Bagikan" Android
+let taking = false;
+window.lembarIncoming = async () => {
+  if (!ANDROID || taking) return;
+  taking = true;
+  try {
+    const p = JSON.parse(window.LembarAndroid.pending());
+    if (!p.files?.length) return;
+    busy('Menerima file…');
+    const files = [];
+    for (let i = 0; i < p.files.length; i++) {
+      const r = await fetch(`/__incoming/${p.gen}/${i}`);
+      if (!r.ok) continue;
+      files.push(new File([await r.blob()], p.files[i].name, { type: p.files[i].type }));
+    }
+    window.LembarAndroid.clearPending();
+    busy(false);
+    if (!files.length) return toast('File tidak bisa dibaca', 'err');
+    await receiveFiles(files);
+  } catch (e) { console.error(e); busy(false); toast('Gagal menerima file', 'err'); }
+  finally { taking = false; }
+};
+
 // "Buka dengan" (didukung di Chrome desktop & versi APK)
 if ('launchQueue' in window) {
   window.launchQueue.setConsumer(async (p) => {
@@ -357,10 +380,11 @@ initTools(views.alat, { refresh: () => { if (!views.dokumen.hidden) renderLibrar
 go('dokumen');
 persist();
 takeShared();
-$('#ver').textContent = 'v' + VERSION;
+$('#ver').textContent = 'v' + VERSION + (ANDROID ? ' · APK' : '');
+if (ANDROID) window.lembarIncoming();
 
 window.addEventListener('beforeunload', (e) => { if (scanCount()) { e.preventDefault(); e.returnValue = ''; } });
 
-if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+if (!ANDROID && 'serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }

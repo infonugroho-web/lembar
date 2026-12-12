@@ -1,0 +1,33 @@
+plugins { id 'com.android.application' }
+def ks = new Properties()
+def ksFile = rootProject.file('keystore.properties')
+if (ksFile.exists()) ks.load(new FileInputStream(ksFile))
+android {
+    namespace 'com.nugrohoapps.lembar'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.nugrohoapps.lembar'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.3.0'
+    }
+    signingConfigs {
+        release {
+            if (ksFile.exists()) {
+                storeFile file(ks['storeFile']); storePassword ks['storePassword']
+                keyAlias ks['keyAlias']; keyPassword ks['keyPassword']
+            }
+        }
+    }
+    buildTypes {
+        release { minifyEnabled false; signingConfig signingConfigs.release }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    androidResources { noCompress += ['wasm', 'gz', 'woff2', 'mjs'] }
+}
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
+}

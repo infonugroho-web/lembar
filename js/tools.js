@@ -1,5 +1,5 @@
 // Alat PDF: gabung, pisah, kompres, Word/Excel → PDF, PDF → Word. Semua diproses di HP.
-import { ask } from './util.js';
+import { ask, ANDROID, downloadBlob } from './util.js';
 import { h, $, $$, toast, busy, pickFiles, fileToImage, openPdf, renderPage, nextFrame, loadScript, shareOrDownload, fmtBytes, baseName, safeName, canvasToBlob, blobToBytes, PAPER, resolvePaper } from './util.js';
 import { all, saveDoc, setting } from './db.js';
 import { imagesToPdf, thumbFromPdf } from './pdfbuild.js';
@@ -345,7 +345,8 @@ function resultSheet(fname, meta, blob, inLibrary, note) {
       note ? h('p', { class: 'muted small' }, note) : null,
       h('div', { class: 'row' },
         h('button', { class: 'btn ghost', onclick: () => sh.remove() }, 'Tutup'),
-        h('button', { class: 'btn primary grow', onclick: () => shareOrDownload(blob, fname) }, icon('share'), 'Bagikan / simpan'))));
+        ANDROID ? h('button', { class: 'btn ghost', onclick: () => downloadBlob(blob, fname) }, icon('dl'), 'Simpan') : null,
+        h('button', { class: 'btn primary grow', onclick: () => shareOrDownload(blob, fname) }, icon('share'), ANDROID ? 'Bagikan' : 'Bagikan / simpan'))));
   document.body.append(sh);
 }
 

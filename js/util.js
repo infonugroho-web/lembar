@@ -154,13 +154,35 @@ export function canvasToBlob(c, type = 'image/jpeg', q = 0.85) {
 
 export async function blobToBytes(b) { return new Uint8Array(await b.arrayBuffer()); }
 
+// Versi APK: jembatan ke Android (bagikan, simpan ke Download, file masuk)
+export const ANDROID = typeof window !== 'undefined' && !!window.LembarAndroid;
+export function blobToB64(blob) {
+  return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1] || ''); fr.onerror = rej; fr.readAsDataURL(blob); });
+}
+export async function shareFiles(list) {
+  // list: [{ blob, name }]
+  if (ANDROID) {
+    for (const f of list) window.LembarAndroid.shareAdd(f.name, f.blob.type || 'application/pdf', await blobToB64(f.blob));
+    const types = [...new Set(list.map((f) => f.blob.type || 'application/pdf'))];
+    window.LembarAndroid.shareCommit(types.length === 1 ? types[0] : '*/*');
+    return;
+  }
+  const files = list.map((f) => new File([f.blob], f.name, { type: f.blob.type || 'application/pdf' }));
+  if (navigator.canShare?.({ files })) {
+    try { await navigator.share({ files }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  for (const f of list) downloadBlob(f.blob, f.name);
+}
+
 export function downloadBlob(blob, name) {
+  if (ANDROID) { blobToB64(blob).then((b) => window.LembarAndroid.save(name, blob.type || 'application/octet-stream', b)); return; }
   const a = h('a', { href: URL.createObjectURL(blob), download: name });
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 
 export async function shareOrDownload(blob, name) {
+  if (ANDROID) return shareFiles([{ blob, name }]);
   const file = new File([blob], name, { type: blob.type || 'application/pdf' });
   if (navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file], title: name }); return; }
