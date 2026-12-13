@@ -92,7 +92,7 @@ public class MainActivity extends AppCompatActivity {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
-        s.setUserAgentString(s.getUserAgentString() + " LembarAndroid/0.4.0");
+        s.setUserAgentString(s.getUserAgentString() + " LembarAndroid/0.4.1");
 
         web.addJavascriptInterface(new Bridge(), "LembarAndroid");
         web.setWebViewClient(new WebViewClient() {
@@ -291,7 +291,7 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
-        public String version() { return "0.4.0"; }
+        public String version() { return "0.4.1"; }
     }
 
     private Uri writeShare(String name, String b64) throws Exception {

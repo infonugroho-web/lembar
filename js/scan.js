@@ -115,6 +115,7 @@ function render() {
   S.pages.forEach((pg, i) => {
     grid.append(h('figure', { class: 'page-card', onclick: () => openEditor(i) },
       h('img', { src: pg.thumb, alt: `Halaman ${i + 1}` }),
+      pg.quad.found === false ? h('span', { class: 'edge-warn' }, 'Atur tepi') : null,
       h('figcaption', {}, h('b', { class: 'num' }, String(i + 1).padStart(2, '0')), h('span', {}, `${pg.paper?.label || ''} · ${labelFilter(pg.filter)}`))));
   });
   grid.append(h('button', { class: 'page-add scan-next', onclick: startCamera }, icon('plus'), h('span', {}, 'Halaman berikutnya')));
@@ -184,7 +185,7 @@ async function save() {
 function openEditor(idx) {
   const pg = S.pages[idx];
   let quad = pg.quad.map((p) => ({ ...p }));
-  let mode = 'hasil';
+  let mode = pg.quad.found === false ? 'potong' : 'hasil'; // tepi tidak terdeteksi → langsung atur sudut
   const modal = h('div', { class: 'sheet full editor' });
   const stage = h('div', { class: 'ed-stage' });
   const bar = h('div', { class: 'ed-bar' });

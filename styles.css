@@ -421,3 +421,6 @@ body:not([data-view=dokumen]) .sel-bar { display: none; }
 .v-th-c { width: 100%; height: 100%; object-fit: contain; display: block; }
 .v-th span { position: absolute; left: 3px; bottom: 3px; font-size: 10px; background: rgba(21,23,28,.75); color: #fff; padding: 0 4px; border-radius: 4px; }
 .v-th.on { box-shadow: 0 0 0 3px var(--cap); }
+
+.page-card { position: relative; }
+.edge-warn { position: absolute; left: 6px; top: 6px; background: var(--cap); color: #fff; font-size: 11.5px; font-weight: 700; padding: 3px 8px; border-radius: 999px; box-shadow: 0 2px 6px rgba(0,0,0,.2); }

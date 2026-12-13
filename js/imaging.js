@@ -1,65 +1,176 @@
 // Pengolahan gambar scan: deteksi tepi kertas, luruskan perspektif, filter dokumen
 
 // ---------- Deteksi 4 sudut kertas ----------
-// Kertas biasanya lebih terang dari latar. Ambil komponen terang terbesar (ambang Otsu),
-// lalu sudutnya = titik ekstrem (x+y, x−y).
+// Beberapa cara memisahkan kertas dari latar dicoba, lalu dipilih yang paling meyakinkan:
+//  A. kertas lebih terang dari latar (kertas putih di meja gelap)
+//  B. kertas lebih gelap dari latar (map/sertifikat di lantai putih)
+//  C. warna kertas (contoh dari tengah foto) beda dari warna pinggir foto (sertifikat hijau di keramik putih)
+// Sudut diambil dari selubung cembung bentuk kertas, jadi tahan terhadap posisi miring.
 export function detectCorners(src) {
   const W = src.width, H = src.height;
-  const s = Math.min(1, 360 / Math.max(W, H));
+  const s = Math.min(1, 320 / Math.max(W, H));
   const w = Math.max(8, Math.round(W * s)), hh = Math.max(8, Math.round(H * s));
   const c = new OffscreenCanvasOr(w, hh);
   const ctx = c.getContext('2d', { willReadFrequently: true });
   ctx.filter = 'blur(2px)';
   ctx.drawImage(src, 0, 0, w, hh);
   const d = ctx.getImageData(0, 0, w, hh).data;
-  const g = new Uint8Array(w * hh);
+  const N = w * hh;
+  const g = new Uint8Array(N);
   const hist = new Uint32Array(256);
-  for (let i = 0, j = 0; j < g.length; i += 4, j++) {
-    // Kertas: terang & tidak terlalu berwarna
+  for (let i = 0, j = 0; j < N; i += 4, j++) {
     const r = d[i], gg = d[i + 1], b = d[i + 2];
     const mx = Math.max(r, gg, b), mn = Math.min(r, gg, b);
     const v = Math.max(0, Math.min(255, (r * 0.299 + gg * 0.587 + b * 0.114) - (mx - mn) * 0.5));
     g[j] = v; hist[v | 0]++;
   }
-  const th = otsu(hist, g.length);
+  const th = otsu(hist, N);
+  const masks = [];
+  const mA = new Uint8Array(N), mB = new Uint8Array(N);
+  for (let j = 0; j < N; j++) { mA[j] = g[j] > th ? 1 : 0; mB[j] = 1 - mA[j]; }
+  masks.push(mA, mB);
+  const mC = colorMask(d, w, hh);
+  if (mC) masks.push(mC);
+
+  let best = null;
+  for (const m of masks) {
+    close(m, w, hh, 2);
+    const r = quadFromMask(m, w, hh);
+    if (r && (!best || r.score > best.score)) best = r;
+  }
   const fallback = inset(W, H, 0.04);
   fallback.found = false;
-  // Label komponen terang terbesar (flood fill iteratif)
-  const lab = new Int32Array(w * hh);
-  let best = 0, bestId = 0, id = 0;
-  const stack = new Int32Array(w * hh);
-  for (let p = 0; p < g.length; p++) {
-    if (lab[p] || g[p] <= th) continue;
-    id++; let sp = 0, n = 0; stack[sp++] = p; lab[p] = id;
+  if (!best || best.score < 0.62) return fallback;
+  const pts = best.quad.map(([x, y]) => ({ x: Math.max(0, Math.min(W, (x + 0.5) / s)), y: Math.max(0, Math.min(H, (y + 0.5) / s)) }));
+  if (quadArea(pts) / (W * H) < 0.1 || !convex(pts)) return fallback;
+  pts.found = true;
+  pts.area = quadArea(pts) / (W * H);
+  pts.score = best.score;
+  return pts;
+}
+
+// Klasifikasi warna: rata-rata tengah foto vs beberapa kelompok warna di pinggir foto
+function colorMask(d, w, h) {
+  const px = (x, y) => { const i = (y * w + x) * 4; return [d[i], d[i + 1], d[i + 2]]; };
+  // warna tengah = median (tidak terpengaruh tulisan/logo)
+  const R = [], G = [], B = [];
+  for (let y = Math.floor(h * 0.35); y < h * 0.65; y += 2) for (let x = Math.floor(w * 0.35); x < w * 0.65; x += 2) { const p = px(x, y); R.push(p[0]); G.push(p[1]); B.push(p[2]); }
+  const med = (a) => a.sort((x, y) => x - y)[a.length >> 1];
+  const cen = [med(R), med(G), med(B)];
+  const border = [];
+  const m = Math.max(2, Math.round(Math.min(w, h) * 0.04));
+  for (let x = 0; x < w; x += 2) for (let k = 0; k < m; k += 2) { border.push(px(x, k), px(x, h - 1 - k)); }
+  for (let y = 0; y < h; y += 2) for (let k = 0; k < m; k += 2) { border.push(px(k, y), px(w - 1 - k, y)); }
+  // k-means sederhana (3 kelompok) untuk warna latar
+  let cs = [border[0], border[Math.floor(border.length / 2)], border[border.length - 1]].map((p) => p.slice());
+  for (let it = 0; it < 6; it++) {
+    const acc = cs.map(() => [0, 0, 0, 0]);
+    for (const p of border) { let bi = 0, bd = 1e9; cs.forEach((c, k) => { const dd = dist3(p, c); if (dd < bd) { bd = dd; bi = k; } }); const a = acc[bi]; a[0] += p[0]; a[1] += p[1]; a[2] += p[2]; a[3]++; }
+    cs = acc.map((a, k) => (a[3] ? [a[0] / a[3], a[1] / a[3], a[2] / a[3]] : cs[k]));
+  }
+  // kelompok pinggir yang warnanya sama dengan tengah = kertas yang menyentuh pinggir foto, bukan latar
+  cs = cs.filter((c) => dist3(c, cen) >= 16);
+  if (!cs.length) return null; // tengah & pinggir warnanya sama → cara ini tidak berguna
+  const out = new Uint8Array(w * h);
+  for (let j = 0, i = 0; j < out.length; j++, i += 4) {
+    const p = [d[i], d[i + 1], d[i + 2]];
+    const dc = dist3(p, cen);
+    let db = 1e9; for (const c of cs) db = Math.min(db, dist3(p, c));
+    out[j] = dc < db ? 1 : 0;
+  }
+  return out;
+}
+function dist3(a, b) { return Math.hypot(a[0] - b[0], (a[1] - b[1]) * 1.2, a[2] - b[2]); }
+
+// Tutup lubang kecil (tulisan di atas kertas): dilasi lalu erosi
+function close(m, w, h, r) {
+  const t = new Uint8Array(m.length);
+  const pass = (src, dst, val) => {
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      let hit = !val;
+      for (let dy = -r; dy <= r && hit !== val; dy++) {
+        const yy = y + dy; if (yy < 0 || yy >= h) continue;
+        for (let dx = -r; dx <= r; dx++) { const xx = x + dx; if (xx < 0 || xx >= w) continue; if (!!src[yy * w + xx] === val) { hit = val; break; } }
+      }
+      dst[y * w + x] = hit ? 1 : 0;
+    }
+  };
+  pass(m, t, true);   // dilasi
+  pass(t, m, false);  // erosi
+}
+
+// Komponen yang memuat tengah foto → selubung cembung → 4 sudut; nilai keyakinan 0..1
+function quadFromMask(m, w, h) {
+  const lab = new Int32Array(w * h), stack = new Int32Array(w * h);
+  let id = 0, pick = 0, pickN = 0, pickScore = -1;
+  const cx = w / 2, cy = h / 2;
+  for (let p = 0; p < m.length; p++) {
+    if (!m[p] || lab[p]) continue;
+    id++; let sp = 0, n = 0, x0 = w, x1 = 0, y0 = h, y1 = 0, edge = 0;
+    stack[sp++] = p; lab[p] = id;
     while (sp) {
       const q = stack[--sp]; n++;
       const x = q % w, y = (q / w) | 0;
-      if (x > 0 && !lab[q - 1] && g[q - 1] > th) { lab[q - 1] = id; stack[sp++] = q - 1; }
-      if (x < w - 1 && !lab[q + 1] && g[q + 1] > th) { lab[q + 1] = id; stack[sp++] = q + 1; }
-      if (y > 0 && !lab[q - w] && g[q - w] > th) { lab[q - w] = id; stack[sp++] = q - w; }
-      if (y < hh - 1 && !lab[q + w] && g[q + w] > th) { lab[q + w] = id; stack[sp++] = q + w; }
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      if (x === 0 || y === 0 || x === w - 1 || y === h - 1) edge++;
+      if (x > 0 && m[q - 1] && !lab[q - 1]) { lab[q - 1] = id; stack[sp++] = q - 1; }
+      if (x < w - 1 && m[q + 1] && !lab[q + 1]) { lab[q + 1] = id; stack[sp++] = q + 1; }
+      if (y > 0 && m[q - w] && !lab[q - w]) { lab[q - w] = id; stack[sp++] = q - w; }
+      if (y < h - 1 && m[q + w] && !lab[q + w]) { lab[q + w] = id; stack[sp++] = q + w; }
     }
-    if (n > best) { best = n; bestId = id; }
+    // utamakan komponen besar yang menutupi tengah foto dan tidak "membungkus" pinggir foto
+    const covers = x0 <= cx && x1 >= cx && y0 <= cy && y1 >= cy;
+    const sc = n * (covers ? 1 : 0.3) * (edge > (w + h) * 0.9 ? 0.2 : 1);
+    if (sc > pickScore) { pickScore = sc; pick = id; pickN = n; }
   }
-  const area = best / g.length;
-  if (area < 0.15 || area > 0.97) return fallback;
-  fallback.found = false;
-  let tl, tr, br, bl, mTL = Infinity, mBR = -Infinity, mTR = -Infinity, mBL = Infinity;
-  for (let p = 0; p < lab.length; p++) {
-    if (lab[p] !== bestId) continue;
-    const x = p % w, y = (p / w) | 0;
-    const a = x + y, b = x - y;
-    if (a < mTL) { mTL = a; tl = [x, y]; }
-    if (a > mBR) { mBR = a; br = [x, y]; }
-    if (b > mTR) { mTR = b; tr = [x, y]; }
-    if (b < mBL) { mBL = b; bl = [x, y]; }
+  if (!pick || pickN < m.length * 0.1) return null;
+  // titik tepi komponen
+  const pts = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const q = y * w + x;
+    if (lab[q] !== pick) continue;
+    if (x === 0 || y === 0 || x === w - 1 || y === h - 1 || lab[q - 1] !== pick || lab[q + 1] !== pick || lab[q - w] !== pick || lab[q + w] !== pick) pts.push([x, y]);
   }
-  const pts = [tl, tr, br, bl].map(([x, y]) => ({ x: (x + 0.5) / s, y: (y + 0.5) / s }));
-  // Tolak hasil yang terlalu gepeng atau bukan segi empat cembung
-  if (quadArea(pts) / (W * H) < 0.12 || !convex(pts)) return fallback;
-  pts.found = true;
-  pts.area = quadArea(pts) / (W * H);
-  return pts;
+  const hull = convexHull(pts);
+  if (hull.length < 4) return null;
+  // dua titik terjauh = dua sudut berseberangan; dua lainnya = terjauh dari garis itu di tiap sisi
+  let a = 0, b = 0, md = -1;
+  for (let i = 0; i < hull.length; i++) for (let j = i + 1; j < hull.length; j++) {
+    const dd = (hull[i][0] - hull[j][0]) ** 2 + (hull[i][1] - hull[j][1]) ** 2;
+    if (dd > md) { md = dd; a = i; b = j; }
+  }
+  const A = hull[a], B = hull[b];
+  let c1 = null, c2 = null, d1 = 0, d2 = 0;
+  for (const p of hull) {
+    const cr = (B[0] - A[0]) * (p[1] - A[1]) - (B[1] - A[1]) * (p[0] - A[0]);
+    if (cr > d1) { d1 = cr; c1 = p; }
+    if (-cr > d2) { d2 = -cr; c2 = p; }
+  }
+  if (!c1 || !c2) return null;
+  let quad = [A, c1, B, c2];
+  // urutkan searah jarum jam mulai kiri-atas
+  const mx = quad.reduce((s, p) => s + p[0], 0) / 4, my = quad.reduce((s, p) => s + p[1], 0) / 4;
+  quad.sort((p, q) => Math.atan2(p[1] - my, p[0] - mx) - Math.atan2(q[1] - my, q[0] - mx));
+  let k0 = 0; quad.forEach((p, k) => { if (p[0] + p[1] < quad[k0][0] + quad[k0][1]) k0 = k; });
+  quad = [...quad.slice(k0), ...quad.slice(0, k0)];
+  const qa = quadArea(quad.map(([x, y]) => ({ x, y })));
+  const frac = qa / (w * h);
+  if (frac < 0.1 || frac > 0.985) return null;
+  // seberapa penuh bentuk kertas mengisi segi empatnya (kertas asli ≈ 1)
+  const fill = Math.min(1, pickN / qa);
+  const score = fill * (frac > 0.93 ? 0.6 : 1) * (frac < 0.18 ? 0.8 : 1);
+  return { quad, score };
+}
+
+function convexHull(pts) {
+  if (pts.length < 3) return pts;
+  pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], up = [];
+  for (const p of pts) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
+  for (let i = pts.length - 1; i >= 0; i--) { const p = pts[i]; while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], p) <= 0) up.pop(); up.push(p); }
+  up.pop(); lo.pop();
+  return lo.concat(up);
 }
 
 function OffscreenCanvasOr(w, h) {
