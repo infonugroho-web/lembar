@@ -87,3 +87,30 @@ export async function loadEditable(bytes, name) {
   if (!open) throw new Error('PDF terkunci');
   return PDFDocument.load(open);
 }
+
+/** Perbaiki PDF rusak: qpdf membangun ulang struktur (tabel xref, stream) */
+export async function repair(bytes) {
+  // 1) qpdf: bangun ulang struktur
+  const r = await qpdf(['IN', 'OUT'], bytes);
+  if (r.ok) return r.out;
+  // 2) pdf-lib membaca objek satu per satu (tidak bergantung tabel xref yang rusak)
+  try {
+    const d = await window.PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true, throwOnInvalidObject: false, updateMetadata: false });
+    if (d.getPageCount() > 0) return await d.save();
+  } catch { /* lanjut */ }
+  // 3) pdf.js (sangat toleran) → halaman dijadikan gambar
+  try {
+    const { openPdf, renderPage, canvasToBlob, blobToBytes } = await import('./util.js');
+    const src = await openPdf(bytes);
+    const out = await window.PDFLib.PDFDocument.create();
+    for (let i = 1; i <= src.numPages; i++) {
+      const p = await src.getPage(i); const vp = p.getViewport({ scale: 1 });
+      const c = await renderPage(p, 2);
+      const img = await out.embedJpg(await blobToBytes(await canvasToBlob(c, 'image/jpeg', 0.85)));
+      out.addPage([vp.width, vp.height]).drawImage(img, { x: 0, y: 0, width: vp.width, height: vp.height });
+    }
+    src.destroy();
+    if (out.getPageCount()) return await out.save();
+  } catch { /* gagal total */ }
+  return null;
+}

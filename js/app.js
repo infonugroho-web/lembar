@@ -5,13 +5,13 @@ import { all, put, del, saveDoc, persist } from './db.js';
 import { initScan, icon, scanCount, addImages } from './scan.js';
 import { initMarks, openSigner, choose } from './sign.js';
 import { openable } from './tools.js';
-import { initTools, pickLibrary, word2pdf, xls2pdf, pdf2word, kompres, editPdf, aturHalaman, nomorHalaman, tandaAir, pdf2jpg, proteksi } from './tools.js';
+import { initTools, pickLibrary, word2pdf, xls2pdf, pdf2word, kompres, editPdf, aturHalaman, nomorHalaman, tandaAir, pdf2jpg, proteksi, ocrPdf, ekstrakTxt, perbaikiPdf, pdf2ppt } from './tools.js';
 import { thumbFromPdf } from './pdfbuild.js';
 import { openViewer } from './viewer.js';
 import { pushEntry, popEntry } from './nav.js';
 import { loadEditable } from './lock.js';
 
-export const VERSION = '0.3.2';
+export const VERSION = '0.4.0';
 
 const views = {
   dokumen: $('#v-dokumen'), scan: $('#v-scan'), ttd: $('#v-ttd'), alat: $('#v-alat'),
@@ -230,9 +230,13 @@ function moreActions(d, close) {
     ['Atur & putar halaman', run(aturHalaman)],
     ['Nomor halaman', run(nomorHalaman)],
     ['Tanda air', run(tandaAir)],
+    ['OCR PDF (bisa dicari & diedit)', async () => { close?.(); await ocrPdf(await srcOf(d)); }],
     ['Kompres', run(kompres)],
     ['Jadikan Word', run(pdf2word)],
     ['Jadikan JPG', run(pdf2jpg)],
+    ['Jadikan PowerPoint', run(pdf2ppt)],
+    ['Ekstrak teks (.txt)', run(ekstrakTxt)],
+    ['Perbaiki PDF', run(perbaikiPdf)],
     ['Kunci dengan sandi', run(proteksi)],
     ['Ganti nama', async () => {
       const n = await ask({ title: 'Ganti nama', label: 'Nama dokumen', value: d.name, ok: 'Simpan' });

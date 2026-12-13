@@ -5,7 +5,8 @@ import { all, saveDoc, setting } from './db.js';
 import { imagesToPdf, thumbFromPdf } from './pdfbuild.js';
 import { scaleToMax } from './imaging.js';
 import { icon } from './scan.js';
-import { loadEditable, unlock, lockState, protect } from './lock.js';
+import { loadEditable, unlock, lockState, protect, repair } from './lock.js';
+import { embedFont } from './fonts.js';
 import { choose } from './sign.js';
 
 const L = (p) => new URL('../lib/' + p, import.meta.url).href;
@@ -24,13 +25,19 @@ const GROUPS = [
   ['Gabung & ringkas', [
     { title: 'Gabung', sub: 'PDF/foto jadi satu', ic: 'merge', run: gabung },
     { title: 'Pisah', sub: 'Ambil atau pecah halaman', ic: 'split', run: pisah },
-    { title: 'Kompres', sub: 'Perkecil untuk upload', ic: 'zip', run: kompres, wide: true },
+  ]],
+  ['Optimalkan', [
+    { title: 'OCR PDF', sub: 'PDF hasil scan jadi bisa dicari, disalin & diedit', ic: 'ocr', run: ocrPdf, wide: true },
+    { title: 'Kompres', sub: 'Perkecil untuk upload', ic: 'zip', run: kompres },
+    { title: 'Perbaiki PDF', sub: 'Untuk PDF rusak / gagal dibuka', ic: 'fix', run: perbaikiPdf },
   ]],
   ['Konversi', [
     { title: 'Word → PDF', sub: '.docx', ic: 'word', run: word2pdf },
     { title: 'Excel → PDF', sub: '.xlsx / .xls / .csv', ic: 'xls', run: xls2pdf },
     { title: 'PDF → Word', sub: 'Scan dibaca OCR', ic: 'ocr', run: pdf2word },
     { title: 'PDF → JPG', sub: 'Tiap halaman jadi gambar', ic: 'img', run: pdf2jpg },
+    { title: 'PDF → PowerPoint', sub: 'Tiap halaman jadi slide (gambar)', ic: 'ppt', run: pdf2ppt },
+    { title: 'Ekstrak TXT', sub: 'Ambil semua tulisan (+OCR)', ic: 'txt', run: ekstrakTxt },
   ]],
   ['Keamanan', [
     { title: 'Buka kunci', sub: 'Hapus batasan / sandi yang Anda tahu', ic: 'unlock', run: bukaKunci },
@@ -781,4 +788,143 @@ function textParas(items, vp) {
     prev = ln;
   }
   return paras;
+}
+
+
+// ---------- OCR PDF: lapisan teks tak terlihat di atas halaman hasil scan ----------
+export async function ocrPdf(given) {
+  const [src] = given ? [given] : await pickSource({ accept: 'application/pdf', multiple: false, title: 'PDF hasil scan' });
+  if (!src) return;
+  let worker;
+  try {
+    busy('Menyiapkan OCR…', 0);
+    const pdf = await openPdf(src.bytes);
+    const out = await loadEditable(src.bytes, src.name);
+    const P = window.PDFLib;
+    const font = await embedFont(out, 'sans', false, false, new Map());
+    let done = 0, skipped = 0, words = 0;
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const vp = page.getViewport({ scale: 1 });
+      const tc = await page.getTextContent();
+      if (tc.items.reduce((a, it) => a + (it.str || '').trim().length, 0) >= 25) { skipped++; continue; }
+      busy(`Membaca tulisan halaman ${i}/${pdf.numPages}…${worker ? '' : ' (pertama kali agak lama)'}`, (i - 1) / pdf.numPages);
+      if (!worker) worker = await makeOcr();
+      const sc = Math.min(2.4, 3000 / Math.max(vp.width, vp.height));
+      const c = await renderPage(page, sc);
+      const { data } = await worker.recognize(c, {}, { blocks: true });
+      const pg = out.getPage(i - 1);
+      pg.setFont(font);
+      const key = pg.fontKey;
+      const ops = [];
+      for (const b of data.blocks || []) for (const para of b.paragraphs || []) for (const ln of para.lines || []) {
+        const lb = ln.bbox, base = ln.baseline;
+        // tinggi huruf dari jarak atas baris ke garis dasar
+        for (const w of ln.words || []) {
+          const txt = (w.text || '').trim();
+          if (!txt || w.confidence < 25) continue;
+          const bx = w.bbox;
+          const by = base && base.x1 !== base.x0 ? base.y0 + ((base.y1 - base.y0) * ((bx.x0 + bx.x1) / 2 - base.x0)) / (base.x1 - base.x0) : bx.y1;
+          const size = Math.max(3, ((by - lb.y0) / sc) / 0.74);
+          let enc; try { enc = font.encodeText(txt); } catch { continue; }
+          const natural = font.widthOfTextAtSize(txt, size);
+          const sx = natural > 0 ? ((bx.x1 - bx.x0) / sc) / natural : 1;
+          const [px, py] = vp.convertToPdfPoint(bx.x0 / sc, by / sc);
+          ops.push(P.beginText(), P.setFontAndSize(key, size), P.setTextRenderingMode(P.TextRenderingMode.Invisible),
+            P.setTextMatrix(sx, 0, 0, 1, px, py), P.showText(enc), P.endText());
+          words++;
+        }
+      }
+      if (ops.length) pg.pushOperators(P.pushGraphicsState(), ...ops, P.popGraphicsState());
+      done++;
+    }
+    pdf.destroy();
+    if (worker) await worker.terminate();
+    if (!done) { busy(false); return toast('Semua halaman sudah berisi tulisan asli — tidak perlu OCR'); }
+    busy('Menyimpan…');
+    await finishPdf(`${src.name} (OCR)`, await out.save(), ` · ${words} kata terbaca${skipped ? `, ${skipped} hlm sudah bertulisan` : ''}`);
+  } catch (e) { console.error(e); try { await worker?.terminate(); } catch {} busy(false); toast('Gagal OCR: ' + e.message, 'err'); }
+}
+
+// ---------- Ekstrak TXT ----------
+export async function ekstrakTxt(given) {
+  const [src] = given ? [given] : await pickSource({ accept: 'application/pdf', multiple: false, title: 'PDF yang diambil tulisannya' });
+  if (!src) return;
+  let worker;
+  try {
+    busy('Mengambil tulisan…', 0);
+    const pdf = await openPdf(src.bytes);
+    const parts = [];
+    let ocrPages = 0;
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const vp = page.getViewport({ scale: 1 });
+      const tc = await page.getTextContent();
+      let paras;
+      if (tc.items.reduce((a, it) => a + (it.str || '').trim().length, 0) < 25) {
+        busy(`Membaca tulisan (OCR) halaman ${i}/${pdf.numPages}…`, (i - 1) / pdf.numPages);
+        if (!worker) worker = await makeOcr();
+        const { data } = await worker.recognize(await renderPage(page, 2.2));
+        paras = ocrParas(data.text); ocrPages++;
+      } else paras = textParas(tc.items, vp);
+      parts.push((pdf.numPages > 1 ? `— Halaman ${i} —\n\n` : '') + paras.map((p) => p.text).join('\n\n'));
+      busy(`Mengambil tulisan ${i}/${pdf.numPages}…`, i / pdf.numPages);
+    }
+    pdf.destroy();
+    if (worker) await worker.terminate();
+    const text = parts.join('\n\n\n');
+    const blob = new Blob(['﻿' + text], { type: 'text/plain;charset=utf-8' });
+    busy(false);
+    resultSheet(`${safeName(src.name)}.txt`, `${text.length.toLocaleString('id')} huruf${ocrPages ? ` · ${ocrPages} hlm dibaca OCR` : ''}`, blob, false,
+      text.slice(0, 160).replace(/\s+/g, ' ') + (text.length > 160 ? '…' : ''));
+  } catch (e) { console.error(e); try { await worker?.terminate(); } catch {} busy(false); toast('Gagal: ' + e.message, 'err'); }
+}
+
+// ---------- Perbaiki PDF ----------
+export async function perbaikiPdf(given) {
+  let f = given;
+  if (!f) {
+    const [file] = await pickFiles({ accept: 'application/pdf,.pdf' });
+    if (!file) return;
+    f = { name: baseName(file.name), bytes: new Uint8Array(await file.arrayBuffer()) };
+  }
+  busy('Memperbaiki struktur PDF…');
+  const fixed = await repair(f.bytes);
+  if (!fixed) { busy(false); return toast('PDF terlalu rusak, tidak bisa diselamatkan', 'err'); }
+  try {
+    const doc = await openPdf(fixed); const n = doc.numPages; doc.destroy();
+    await finishPdf(`${f.name} (diperbaiki)`, fixed, ` · ${n} halaman terbaca`);
+  } catch { busy(false); toast('Struktur diperbaiki tetapi isinya tetap tidak terbaca', 'err'); }
+}
+
+// ---------- PDF → PowerPoint (tiap halaman jadi slide gambar) ----------
+export async function pdf2ppt(given) {
+  const [src] = given ? [given] : await pickSource({ accept: 'application/pdf', multiple: false, title: 'PDF yang dijadikan PowerPoint' });
+  if (!src) return;
+  try {
+    busy('Menyusun slide…', 0);
+    await loadScript(L('jszip.min.js'));
+    await loadScript(L('pptxgen.min.js'));
+    const pdf = await openPdf(src.bytes);
+    const nPages = pdf.numPages;
+    const p1 = (await pdf.getPage(1)).getViewport({ scale: 1 });
+    const W = p1.width / 72, H = p1.height / 72;
+    const pptx = new window.PptxGenJS();
+    pptx.defineLayout({ name: 'PDF', width: W, height: H });
+    pptx.layout = 'PDF';
+    pptx.title = src.name;
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const vp = page.getViewport({ scale: 1 });
+      const c = await renderPage(page, Math.min(2.2, 2400 / Math.max(vp.width, vp.height)));
+      const k = Math.min(W / (vp.width / 72), H / (vp.height / 72));
+      const w = (vp.width / 72) * k, hh = (vp.height / 72) * k;
+      pptx.addSlide().addImage({ data: c.toDataURL('image/jpeg', 0.85), x: (W - w) / 2, y: (H - hh) / 2, w, h: hh });
+      busy(`Menyusun slide ${i}/${pdf.numPages}…`, i / pdf.numPages);
+    }
+    pdf.destroy();
+    const blob = await pptx.write({ outputType: 'blob' });
+    busy(false);
+    resultSheet(`${safeName(src.name)}.pptx`, `${nPages} slide · ${fmtBytes(blob.size)}`, blob, false, 'Setiap slide berisi gambar halaman (teks tidak bisa diedit di PowerPoint).');
+  } catch (e) { console.error(e); busy(false); toast('Gagal: ' + e.message, 'err'); }
 }

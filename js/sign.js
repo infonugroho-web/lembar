@@ -5,7 +5,7 @@ import { all, put, del, uid, saveDoc } from './db.js';
 import { extractMark, scaleToMax, trim } from './imaging.js';
 import { thumbFromPdf } from './pdfbuild.js';
 import { icon } from './scan.js';
-import { attachZoom, showLoupe, hideLoupe, nudgePad } from './zoom.js';
+import { attachZoom, showLoupe, hideLoupe, nudgePad, pageIndicator } from './zoom.js';
 import { loadEditable, unlock, lockState, protect } from './lock.js';
 
 export const KINDS = [
@@ -344,6 +344,7 @@ export async function openSigner({ name, bytes }, onDone) {
     list,
     h('div', { class: 'sg-bottom' }, h('p', { class: 'tray-hint' }, 'Ketuk untuk menempel · geser untuk memindah · dua jari untuk zoom · ketuk 2× untuk perbesar'), nudge, tray));
   document.body.append(modal);
+  pageIndicator(list, pageEls);
   const zoom = attachZoom(list, pageEls, { relayout: () => placed.forEach((it) => layout(it, pageEls[it.page])) });
   return true;
 }

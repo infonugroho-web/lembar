@@ -92,7 +92,7 @@ public class MainActivity extends AppCompatActivity {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
-        s.setUserAgentString(s.getUserAgentString() + " LembarAndroid/0.3.2");
+        s.setUserAgentString(s.getUserAgentString() + " LembarAndroid/0.4.0");
 
         web.addJavascriptInterface(new Bridge(), "LembarAndroid");
         web.setWebViewClient(new WebViewClient() {
@@ -155,6 +155,7 @@ public class MainActivity extends AppCompatActivity {
         else if (path.endsWith(".wasm")) mime = "application/wasm";
         else if (path.endsWith(".webmanifest")) mime = "application/manifest+json";
         else if (path.endsWith(".woff2")) mime = "font/woff2";
+        else if (path.endsWith(".ttf")) mime = "font/ttf";
         else if (path.endsWith(".gz")) mime = "application/gzip";
         else if (path.endsWith(".css")) mime = "text/css";
         else if (path.endsWith(".svg")) mime = "image/svg+xml";
@@ -290,7 +291,7 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
-        public String version() { return "0.3.2"; }
+        public String version() { return "0.4.0"; }
     }
 
     private Uri writeShare(String name, String b64) throws Exception {

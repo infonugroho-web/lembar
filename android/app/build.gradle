@@ -9,8 +9,8 @@ android {
         applicationId 'com.nugrohoapps.lembar'
         minSdk 26
         targetSdk 35
-        versionCode 3
-        versionName '0.3.2'
+        versionCode 4
+        versionName '0.4.0'
     }
     signingConfigs {
         release {
@@ -24,7 +24,7 @@ android {
         release { minifyEnabled false; signingConfig signingConfigs.release }
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
-    androidResources { noCompress += ['wasm', 'gz', 'woff2', 'mjs'] }
+    androidResources { noCompress += ['wasm', 'gz', 'woff2', 'mjs', 'ttf'] }
 }
 dependencies {
     implementation 'androidx.webkit:webkit:1.12.1'

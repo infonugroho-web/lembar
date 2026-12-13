@@ -407,3 +407,17 @@ body:not([data-view=dokumen]) .sel-bar { display: none; }
 .va .ic { width: 22px; height: 22px; }
 .va.primary { background: var(--cap); color: #fff; }
 .va:active { transform: scale(.96); }
+
+/* ---------- v0.4: paragraf, penanda halaman, strip ---------- */
+.tb { display: none; position: absolute; border: 1.5px dashed #3B82F6; border-radius: 2px; background: rgba(59,130,246,.04); padding: 0; z-index: 2; }
+.show-blocks .tb { display: block; }
+.tb:active { background: rgba(59,130,246,.15); }
+.eo-para .eo-text { white-space: pre-wrap; }
+.pg-pill { position: absolute; left: 50%; transform: translateX(-50%); z-index: 5; padding: 6px 12px; border-radius: 999px; background: rgba(21,23,28,.82); color: #fff; font-size: 13px; opacity: .55; transition: opacity .25s; pointer-events: auto; }
+.pg-pill.show { opacity: 1; }
+.v-strip { display: flex; gap: 8px; overflow-x: auto; padding: 8px 12px; background: #1E2026; scrollbar-width: none; }
+.v-strip[hidden] { display: none; }
+.v-th { position: relative; flex: none; height: 74px; background: #fff; border-radius: 3px; overflow: hidden; box-shadow: 0 0 0 1px rgba(255,255,255,.15); padding: 0; }
+.v-th-c { width: 100%; height: 100%; object-fit: contain; display: block; }
+.v-th span { position: absolute; left: 3px; bottom: 3px; font-size: 10px; background: rgba(21,23,28,.75); color: #fff; padding: 0 4px; border-radius: 4px; }
+.v-th.on { box-shadow: 0 0 0 3px var(--cap); }

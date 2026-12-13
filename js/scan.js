@@ -316,6 +316,9 @@ export function icon(name) {
     num: 'M5 4h6v6H5z M13 4h6v6h-6z M5 14h6v6H5z M13 14h6v6h-6z',
     lock: 'M6 11h12v9H6z M8.5 11V8a3.5 3.5 0 0 1 7 0v3',
     unlock: 'M6 11h12v9H6z M8.5 11V8a3.5 3.5 0 0 1 6.8-1.2',
+    fix: 'M14.5 5.5a4 4 0 0 0-5 5L4 16l4 4 5.5-5.5a4 4 0 0 0 5-5l-2.5 2.5-2.5-.5-.5-2.5z',
+    ppt: 'M6 3h8l4 4v14H6z M10 17v-6h2.5a2 2 0 0 1 0 4H10',
+    txt: 'M6 3h8l4 4v14H6z M9 11h6 M12 11v7',
     ocr: 'M4 8V4h4 M16 4h4v4 M20 16v4h-4 M8 20H4v-4 M8 10h8 M8 14h5',
   };
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');

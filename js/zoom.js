@@ -147,3 +147,25 @@ export function nudgePad(onMove) {
   const b = (label, dx, dy, aria) => h('button', { class: 'nudge-b', 'aria-label': aria, onclick: () => onMove(dx, dy) }, label);
   return h('div', { class: 'nudge' }, b('←', -1, 0, 'Geser kiri'), b('↑', 0, -1, 'Geser atas'), b('↓', 0, 1, 'Geser bawah'), b('→', 1, 0, 'Geser kanan'));
 }
+
+// ---- Penanda halaman mengambang "3 / 9" ----
+export function pageIndicator(list, pages, onTap) {
+  const pill = h('button', { class: 'pg-pill mono', 'aria-label': 'Halaman · ketuk untuk daftar halaman' });
+  const host = list.parentNode;
+  host.append(pill);
+  let cur = -1, t = null;
+  const place = () => { pill.style.top = list.offsetTop + list.clientHeight - 46 + 'px'; };
+  const update = () => {
+    const r = list.getBoundingClientRect(), mid = r.top + r.height * 0.4;
+    let i = 0;
+    for (let k = 0; k < pages.length; k++) { const pr = pages[k].getBoundingClientRect(); if (pr.top <= mid) i = k; else break; }
+    place();
+    if (i !== cur) { cur = i; pill.textContent = `${i + 1} / ${pages.length}`; list.dispatchEvent(new CustomEvent('pagechange', { detail: i })); }
+    pill.classList.add('show'); clearTimeout(t); t = setTimeout(() => pill.classList.remove('show'), 1600);
+  };
+  list.addEventListener('scroll', update, { passive: true });
+  pill.addEventListener('click', () => onTap?.());
+  requestAnimationFrame(() => { place(); update(); });
+  addEventListener('resize', place);
+  return { get current() { return cur; } };
+}

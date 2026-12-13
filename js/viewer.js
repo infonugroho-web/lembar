@@ -1,7 +1,7 @@
 // Penampil PDF: zoom dua jari / ketuk 2×, cari kata, lalu lanjut ke TTD, Edit, Bagikan, atau alat lain.
 import { h, $, $$, toast, busy, openPdf, renderPage, pdfjs } from './util.js';
 import { icon } from './scan.js';
-import { attachZoom } from './zoom.js';
+import { attachZoom, pageIndicator } from './zoom.js';
 
 /**
  * d: dokumen; actions: { sign(), edit(), share(), more() } — dipanggil dengan close() sebagai argumen
@@ -94,6 +94,7 @@ export async function openViewer(d, actions) {
   }
   function toggleSearch() {
     searchBar.hidden = !searchBar.hidden;
+    requestAnimationFrame(() => list.dispatchEvent(new Event('scroll')));
     if (!searchBar.hidden) setTimeout(() => q.focus(), 50);
     else { q.value = ''; runSearch(); }
   }
@@ -120,7 +121,25 @@ export async function openViewer(d, actions) {
   }
   const io = new IntersectionObserver((es) => es.forEach((e) => e.isIntersecting && ensureRendered(e.target)), { root: list, rootMargin: '600px 0px' });
 
-  const close = () => { io.disconnect(); sh.remove(); pdf.destroy(); };
+  // ---------- Strip gambar halaman (lompat cepat) ----------
+  const strip = h('div', { class: 'v-strip', hidden: n < 2 });
+  const thumbs = pages.map((pe, i) => {
+    const t = h('button', { class: 'v-th', 'aria-label': `Halaman ${i + 1}`, style: `aspect-ratio:${pe._vp.width}/${pe._vp.height}`,
+      onclick: () => pe.scrollIntoView({ block: 'start', behavior: 'smooth' }) }, h('span', { class: 'mono' }, i + 1));
+    t._pe = pe; strip.append(t); return t;
+  });
+  const tio = new IntersectionObserver((es) => es.forEach(async (e) => {
+    if (!e.isIntersecting || e.target._done) return;
+    e.target._done = true; tio.unobserve(e.target);
+    try { const c = await renderPage(e.target._pe._page, 90 / e.target._pe._vp.width); c.className = 'v-th-c'; e.target.prepend(c); } catch { /* abaikan */ }
+  }), { root: strip, rootMargin: '0px 200px' });
+  thumbs.forEach((t) => tio.observe(t));
+  list.addEventListener('pagechange', (e) => {
+    thumbs.forEach((t, i) => t.classList.toggle('on', i === e.detail));
+    thumbs[e.detail]?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+  });
+
+  const close = () => { io.disconnect(); tio.disconnect(); sh.remove(); pdf.destroy(); };
   const act = (k) => () => actions[k]?.(close);
   const sh = h('div', { class: 'sheet full v-sheet' },
     h('header', { class: 'ed-head' },
@@ -129,6 +148,7 @@ export async function openViewer(d, actions) {
       h('button', { class: 'icon-btn', 'aria-label': 'Cari', onclick: toggleSearch }, icon('search'))),
     searchBar,
     list,
+    strip,
     h('nav', { class: 'v-actions' },
       h('button', { class: 'va primary', onclick: act('sign') }, icon('pen'), h('span', {}, 'TTD / Cap')),
       h('button', { class: 'va', onclick: act('edit') }, icon('edit'), h('span', {}, 'Edit')),
@@ -137,6 +157,7 @@ export async function openViewer(d, actions) {
   document.body.append(sh);
   busy(false);
   pages.forEach((pe) => { pe._baseW = pe.clientWidth; io.observe(pe); });
+  pageIndicator(list, pages, () => { if (n > 1) strip.hidden = !strip.hidden; });
   attachZoom(list, pages, { relayout: () => {} });
   return close;
 }

@@ -5,7 +5,9 @@ import { thumbFromPdf } from './pdfbuild.js';
 import { scaleToMax } from './imaging.js';
 import { icon } from './scan.js';
 import { loadEditable } from './lock.js';
-import { attachZoom, showLoupe, hideLoupe, nudgePad } from './zoom.js';
+import { attachZoom, showLoupe, hideLoupe, nudgePad, pageIndicator } from './zoom.js';
+import { pageBlocks } from './blocks.js';
+import { FAMS, matchFont, cssFamily, embedFont, wrapText } from './fonts.js';
 
 const BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 const today = () => { const d = new Date(); return `${d.getDate()} ${BULAN[d.getMonth()]} ${d.getFullYear()}`; };
@@ -13,7 +15,7 @@ const COLORS = { Hitam: '#111318', Biru: '#1634A0', Merah: '#C62828' };
 const MODES = [
   ['pilih', 'Pilih', 'Ketuk benda untuk memilih, geser untuk memindah'],
   ['teks', 'Teks', 'Ketuk tempat untuk mengetik'],
-  ['ubah', 'Ubah teks', 'Ketuk tulisan yang mau diubah'],
+  ['ubah', 'Ubah teks', 'Ketuk kotak paragraf untuk mengubah isinya'],
   ['tanggal', 'Tanggal', 'Ketuk tempat untuk menaruh tanggal hari ini'],
   ['tutup', 'Tutup', 'Tarik kotak untuk menutup tulisan (putih)'],
   ['stabilo', 'Stabilo', 'Tarik kotak untuk menandai'],
@@ -59,17 +61,31 @@ export async function openPdfEditor({ name, bytes }, onDone) {
     $$('.chip', modeBar).forEach((c) => c.classList.toggle('on', c.dataset.m === m));
     hint.textContent = MODES.find((x) => x[0] === m)[2];
     list.classList.toggle('drawing', m === 'coret' || m === 'tutup' || m === 'stabilo');
+    list.classList.toggle('show-blocks', m === 'ubah');
+    if (m === 'ubah') showBlocks();
     if (m === 'gambar') addImage();
     renderProps();
   }
   function renderProps() {
     props.innerHTML = '';
-    const showColor = mode === 'teks' || mode === 'tanggal' || mode === 'coret' || sel?.type === 'text' || sel?.type === 'ink';
+    const showColor = mode === 'teks' || mode === 'tanggal' || mode === 'coret' || isTxt(sel) || sel?.type === 'ink';
     if (showColor) {
       props.append(...Object.entries(COLORS).map(([n, c]) => h('button', {
         class: 'swatch' + (c === color ? ' on' : ''), style: `--c:${c}`, 'aria-label': n,
-        onclick: () => { color = c; if (sel?.type === 'text') { sel.color = c; paint(sel); } renderProps(); },
+        onclick: () => { color = c; if (isTxt(sel)) { sel.color = c; paint(sel); } renderProps(); },
       })));
+      if (sel?.type === 'para' && !Object.values(COLORS).includes(sel.color)) props.prepend(h('button', { class: 'swatch on', style: `--c:${sel.color}`, 'aria-label': 'Warna asli' }));
+    }
+    if (sel?.type === 'para') {
+      const ALIGN = [['left', '⟸'], ['center', '≡'], ['right', '⟹'], ['justify', '☰']];
+      props.append(
+        h('button', { class: 'icon-btn sm', 'aria-label': 'Perkecil', onclick: () => { sel.size = Math.max(5, +(sel.size - 0.5).toFixed(1)); paint(sel); renderProps(); } }, 'A−'),
+        h('span', { class: 'mono small' }, `${sel.size.toFixed(1)}`),
+        h('button', { class: 'icon-btn sm', 'aria-label': 'Perbesar', onclick: () => { sel.size = Math.min(72, +(sel.size + 0.5).toFixed(1)); paint(sel); renderProps(); } }, 'A+'),
+        h('button', { class: 'icon-btn sm' + (sel.bold ? ' on' : ''), 'aria-label': 'Tebal', onclick: () => { sel.bold = !sel.bold; paint(sel); renderProps(); } }, h('b', {}, 'B')),
+        h('button', { class: 'icon-btn sm' + (sel.italic ? ' on' : ''), 'aria-label': 'Miring', onclick: () => { sel.italic = !sel.italic; paint(sel); renderProps(); } }, h('i', {}, 'I')),
+        h('button', { class: 'chip sm', 'aria-label': 'Ganti huruf', onclick: () => { const ks = Object.keys(FAMS); sel.fam = ks[(ks.indexOf(sel.fam) + 1) % ks.length]; paint(sel); renderProps(); } }, FAMS[sel.fam].label),
+        ...ALIGN.map(([a, ic]) => h('button', { class: 'icon-btn sm' + (sel.align === a ? ' on' : ''), 'aria-label': 'Rata ' + a, onclick: () => { sel.align = a; paint(sel); renderProps(); } }, ic)));
     }
     if (sel?.type === 'text') {
       props.append(
@@ -92,11 +108,17 @@ export async function openPdfEditor({ name, bytes }, onDone) {
     const P = pe(o.page);
     if (o.type === 'ink') { draw(o); return o; }
     const el = h('div', { class: `eo eo-${o.type}` });
-    if (o.type === 'text') {
+    if (isTxt(o)) {
       const tx = h('div', { class: 'eo-text', contenteditable: 'false', spellcheck: 'false' });
       tx.textContent = o.text;
       tx.addEventListener('input', () => { o.text = tx.innerText.replace(/\n$/, ''); fitText(o); });
-      tx.addEventListener('blur', () => { tx.contentEditable = 'false'; if (!o.text.trim()) remove(o); });
+      tx.addEventListener('blur', () => {
+        tx.contentEditable = 'false';
+        if (o.text.trim()) return;
+        // paragraf dikosongkan = tulisan aslinya dihapus (kotak penutup tetap)
+        if (o.type === 'para') o.cover = null;
+        remove(o);
+      });
       el.append(tx);
     }
     if (o.type === 'img') el.append(h('img', { src: o.src, alt: '', draggable: 'false' }));
@@ -116,13 +138,25 @@ export async function openPdfEditor({ name, bytes }, onDone) {
       t.style.fontWeight = o.bold ? '700' : '400';
       t.style.fontFamily = o.font === 'serif' ? '"Times New Roman", Times, "Liberation Serif", serif' : 'Helvetica, Arial, "Liberation Sans", sans-serif';
       fitText(o);
+    } else if (o.type === 'para') {
+      const t = o.el.firstChild;
+      Object.assign(t.style, { fontSize: o.size * s + 'px', color: o.color, fontWeight: o.bold ? '700' : '400', fontStyle: o.italic ? 'italic' : 'normal',
+        lineHeight: String(o.lh), width: o.w * s + 'px', textAlign: o.align, whiteSpace: 'pre-wrap', overflowWrap: 'break-word' });
+      st.top = (o.y + paraTop(o)) * s + 'px';
+      cssFamily(o.fam, o.bold, o.italic).then((f) => { t.style.fontFamily = f; fitText(o); });
+      fitText(o);
     } else { st.width = o.w * s + 'px'; st.height = o.h * s + 'px'; }
     if (o.type === 'rect') st.background = o.fill;
   }
   function fitText(o) {
     const s = pe(o.page)._scale, r = o.el.firstChild.getBoundingClientRect();
-    o.w = r.width / s; o.h = r.height / s;
+    if (o.type !== 'para') o.w = r.width / s;
+    o.h = r.height / s;
   }
+  // jarak garis dasar pertama dari atas kotak teks (sama di layar & di PDF)
+  function baseOff(o) { const f = FAMS[o.fam]; return ((o.lh - (f.asc + f.desc)) * o.size) / 2 + f.asc * o.size; }
+  function paraTop() { return 0; }
+  function isTxt(o) { return o?.type === 'text' || o?.type === 'para'; }
   function select(o) {
     sel = o;
     objs.forEach((x) => x.el?.classList?.toggle('sel', x === o));
@@ -133,6 +167,7 @@ export async function openPdfEditor({ name, bytes }, onDone) {
     objs.splice(i, 1);
     if (o.type === 'ink') o.path?.remove(); else o.el.remove();
     if (o.cover) remove(o.cover);
+    if (o.box) pe(o.page).append(o.box); // kotak paragraf muncul lagi bila diurungkan
     if (sel === o) select(null);
   }
   function editText(o) {
@@ -147,8 +182,8 @@ export async function openPdfEditor({ name, bytes }, onDone) {
     el.addEventListener('pointerdown', (e) => {
       if (mode === 'coret') return;
       e.stopPropagation();
-      if (o.type === 'text' && el.firstChild.isContentEditable) return;
-      if (sel === o && o.type === 'text' && !e.target.classList.contains('pl-r')) { start = { x: e.clientX, y: e.clientY, o: { ...o }, tap: true }; el.setPointerCapture(e.pointerId); return; }
+      if (isTxt(o) && el.firstChild.isContentEditable) return;
+      if (sel === o && isTxt(o) && !e.target.classList.contains('pl-r')) { start = { x: e.clientX, y: e.clientY, o: { ...o }, tap: true }; el.setPointerCapture(e.pointerId); return; }
       select(o); el.setPointerCapture(e.pointerId);
       start = { x: e.clientX, y: e.clientY, o: { ...o }, resize: e.target.classList.contains('pl-r') };
       e.preventDefault();
@@ -166,7 +201,7 @@ export async function openPdfEditor({ name, bytes }, onDone) {
       paint(o);
       if (!start.resize && o.w * s < 120) showLoupe(pe(o.page), o, e.clientX, e.clientY, o.el.querySelector('img'));
     });
-    el.addEventListener('pointerup', () => { if (start?.tap && o.type === 'text') editText(o); start = null; hideLoupe(); });
+    el.addEventListener('pointerup', () => { if (start?.tap && isTxt(o)) editText(o); start = null; hideLoupe(); });
     el.addEventListener('pointercancel', () => { start = null; hideLoupe(); });
   }
 
@@ -193,7 +228,10 @@ export async function openPdfEditor({ name, bytes }, onDone) {
         if (mode === 'teks') setTimeout(() => editText(o), 30); else setMode('pilih');
         return;
       }
-      if (mode === 'ubah') { await changeText(P, p); return; }
+      if (mode === 'ubah') {
+        if (!e.target.closest('.tb')) toast(P._blocks?.length === 0 ? 'Halaman ini tidak punya tulisan asli (hasil scan?). Jalankan "OCR PDF" dulu, atau pakai Tutup + Teks.' : 'Ketuk salah satu kotak garis putus-putus');
+        return;
+      }
       if (mode === 'tutup' || mode === 'stabilo' || mode === 'coret') {
         P.setPointerCapture(e.pointerId); e.preventDefault();
         if (mode === 'coret') {
@@ -220,27 +258,36 @@ export async function openPdfEditor({ name, bytes }, onDone) {
     P.addEventListener('pointerup', end); P.addEventListener('pointercancel', end);
   }
 
-  // Ubah teks: cari potongan teks di titik ketuk, tutup dengan kotak putih, taruh teks baru di atasnya
-  const tcCache = new Map();
-  async function changeText(P, p) {
-    const i = +P.dataset.i;
-    if (!tcCache.has(i)) tcCache.set(i, await P._page.getTextContent());
-    const tc = tcCache.get(i);
-    let hit = null;
-    for (const it of tc.items) {
-      if (!it.str?.trim()) continue;
-      const t = lib.Util.transform(P._vp.transform, it.transform);
-      const fh = Math.hypot(t[2], t[3]);
-      const x = t[4], base = t[5], w = it.width * P._vp.scale;
-      if (p.x >= x - 2 && p.x <= x + w + 2 && p.y >= base - fh * 1.05 && p.y <= base + fh * 0.3) { hit = { it, x, base, fh, w }; break; }
+  // ---------- Ubah teks per paragraf ----------
+  async function showBlocks() {
+    for (const P of pageEls) {
+      if (!P._blocks) {
+        const cv = P.querySelector('canvas.sg-canvas');
+        try { P._blocks = await pageBlocks(P._page, P._vp, lib, cv); } catch (e) { console.warn(e); P._blocks = []; }
+        P._blocks.forEach((b) => {
+          const W = P._vp.width, H = P._vp.height, pad = b.fs * 0.15;
+          const box = h('button', { class: 'tb', 'aria-label': 'Ubah: ' + b.text.slice(0, 40),
+            style: `left:${((b.x0 - pad) / W) * 100}%;top:${((b.top - pad) / H) * 100}%;width:${((b.x1 - b.x0 + pad * 2) / W) * 100}%;height:${((b.bottom - b.top + pad * 2) / H) * 100}%` });
+          box.addEventListener('pointerdown', (e) => e.stopPropagation());
+          box.addEventListener('click', (e) => { e.stopPropagation(); editBlock(P, b, box); });
+          b.box = box;
+          P.append(box);
+        });
+      }
     }
-    if (!hit) return toast('Tidak ada tulisan di titik itu. Untuk PDF hasil scan, pakai Tutup lalu Teks.', 'err');
-    const style = tc.styles[hit.it.fontName] || {};
-    const serif = /serif/i.test(style.fontFamily || '') && !/sans/i.test(style.fontFamily || '');
-    const bold = /bold|black|heavy/i.test(hit.it.fontName || '') || /bold/i.test(style.fontFamily || '');
-    const cover = add({ type: 'rect', page: i, x: hit.x - 1, y: hit.base - hit.fh * 0.95, w: hit.w + 2, h: hit.fh * 1.25, fill: '#ffffff', kind: 'tutup' });
-    const o = add({ type: 'text', page: i, x: hit.x, y: hit.base - hit.fh * 0.92, size: hit.fh, color: COLORS.Hitam, bold, font: serif ? 'serif' : 'sans', text: hit.it.str });
-    o.cover = cover;
+    if (!pageEls.some((P) => P._blocks?.length)) toast('Tidak ada tulisan asli di PDF ini (hasil scan?). Jalankan "OCR PDF" di Alat dulu, atau pakai Tutup + Teks.');
+  }
+
+  function editBlock(P, b, box) {
+    const i = +P.dataset.i;
+    const f = matchFont(b.font);
+    const pad = b.fs * 0.12;
+    const cover = add({ type: 'rect', page: i, x: b.x0 - pad, y: b.top - pad, w: b.x1 - b.x0 + pad * 2, h: b.bottom - b.top + pad * 2, fill: b.bg || '#ffffff', kind: 'tutup' });
+    const o = { type: 'para', page: i, x: b.x0, y: 0, w: (b.maxW || b.x1 - b.x0) + b.fs * 0.35, size: +b.fs.toFixed(2), lh: +b.lh.toFixed(3), fam: f.key, bold: f.bold, italic: f.italic, color: b.color, align: b.align, text: b.text };
+    o.y = b.base0 - baseOff(o);
+    add(o);
+    o.cover = cover; o.box = box;
+    box.remove();
     select(o); setTimeout(() => editText(o), 30);
   }
 
@@ -274,7 +321,8 @@ export async function openPdfEditor({ name, bytes }, onDone) {
       };
       const col = (hex) => { const n = parseInt(hex.slice(1), 16); return rgb((n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255); };
       // urutan: tutup & stabilo dulu, lalu coretan, gambar, teks
-      const order = { rect: 0, ink: 1, img: 2, text: 3 };
+      const order = { rect: 0, ink: 1, img: 2, text: 3, para: 3 };
+      const fcache = new Map();
       for (const o of [...objs].sort((a, b) => order[a.type] - order[b.type])) {
         const page = out.getPage(o.page), vp = pageEls[o.page]._vp;
         const rot = (pageEls[o.page]._page.rotate || 0) % 360;
@@ -282,7 +330,7 @@ export async function openPdfEditor({ name, bytes }, onDone) {
         if (o.type === 'rect') {
           const [x1, y1] = P(o.x, o.y), [x2, y2] = P(o.x + o.w, o.y + o.h);
           const hl = o.kind === 'stabilo';
-          page.drawRectangle({ x: Math.min(x1, x2), y: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1), color: hl ? rgb(1, 0.84, 0) : rgb(1, 1, 1), opacity: hl ? 0.42 : 1 });
+          page.drawRectangle({ x: Math.min(x1, x2), y: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1), color: hl ? rgb(1, 0.84, 0) : (o.fill?.startsWith('#') ? col(o.fill) : rgb(1, 1, 1)), opacity: hl ? 0.42 : 1 });
         } else if (o.type === 'img') {
           const img = o.png ? await out.embedPng(o.src) : await out.embedJpg(o.src);
           const [ax, ay] = P(o.x, o.y + o.h);
@@ -295,6 +343,30 @@ export async function openPdfEditor({ name, bytes }, onDone) {
             if (!txt) return;
             const [ax, ay] = P(o.x, o.y + o.size * 0.86 + k * o.size * 1.2);
             page.drawText(txt, { x: ax, y: ay, size: o.size, font, color: col(o.color), rotate: degrees(rot) });
+          });
+        } else if (o.type === 'para') {
+          const font = await embedFont(out, o.fam, o.bold, o.italic, fcache);
+          const lines = [];
+          for (const para of o.text.split('\n')) { const ls = wrapText(para, font, o.size, o.w); ls.forEach((t, k) => lines.push({ t, last: k === ls.length - 1 })); }
+          const base = baseOff(o);
+          lines.forEach((ln, k) => {
+            if (!ln.t) return;
+            const y = o.y + base + k * o.lh * o.size;
+            const lw = font.widthOfTextAtSize(ln.t, o.size);
+            if (o.align === 'justify' && !ln.last && ln.t.includes(' ')) {
+              const words = ln.t.split(' ');
+              const gap = (o.w - words.reduce((a, w) => a + font.widthOfTextAtSize(w, o.size), 0)) / (words.length - 1);
+              let x = o.x;
+              for (const w of words) {
+                const [ax, ay] = P(x, y);
+                page.drawText(w, { x: ax, y: ay, size: o.size, font, color: col(o.color), rotate: degrees(rot) });
+                x += font.widthOfTextAtSize(w, o.size) + gap;
+              }
+              return;
+            }
+            const x = o.align === 'center' ? o.x + (o.w - lw) / 2 : o.align === 'right' ? o.x + o.w - lw : o.x;
+            const [ax, ay] = P(x, y);
+            page.drawText(ln.t, { x: ax, y: ay, size: o.size, font, color: col(o.color), rotate: degrees(rot) });
           });
         } else if (o.type === 'ink' && o.pts.length > 1) {
           const [ox, oy] = P(0, 0);
@@ -337,6 +409,7 @@ export async function openPdfEditor({ name, bytes }, onDone) {
     list,
     h('div', { class: 'sg-bottom' }, hint, props, modeBar));
   document.body.append(modal);
+  pageIndicator(list, pageEls);
   zoom = attachZoom(list, pageEls, {
     relayout: () => objs.forEach(paint),
     canDoubleTap: () => mode === 'pilih',
