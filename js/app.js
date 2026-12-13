@@ -11,7 +11,7 @@ import { openViewer } from './viewer.js';
 import { pushEntry, popEntry } from './nav.js';
 import { loadEditable } from './lock.js';
 
-export const VERSION = '0.4.1';
+export const VERSION = '0.4.2';
 
 const views = {
   dokumen: $('#v-dokumen'), scan: $('#v-scan'), ttd: $('#v-ttd'), alat: $('#v-alat'),

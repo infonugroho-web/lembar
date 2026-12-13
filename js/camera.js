@@ -112,7 +112,8 @@ export async function openCamera({ onShot, count = 0, lastThumb }) {
         probe.width = Math.round(vw * s); probe.height = Math.round(vh * s);
         probe.getContext('2d', { willReadFrequently: true }).drawImage(video, 0, 0, probe.width, probe.height);
         const q = detectCorners(probe);
-        const found = q.found && q.area > 0.18;
+        // dari jauh pun boleh (≥6% layar), asal yakin
+        const found = q.found && q.area > 0.06 && q.score >= 0.75;
         const diag = Math.hypot(probe.width, probe.height);
         let prog = 0;
         if (found) {
