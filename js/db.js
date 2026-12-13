@@ -31,10 +31,30 @@ export const del = (store, id) => tx(store, 'readwrite', (s) => s.delete(id));
 
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
-// Dokumen: { id, name, blob (PDF), pages, size, created, thumb (dataURL) }
+// Dokumen: { id, name, blob (PDF), pages, size, created, used, hash, thumb (dataURL) }
+async function sha256(buf) {
+  try {
+    const h = await crypto.subtle.digest('SHA-256', buf);
+    return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  } catch { return null; }
+}
+// File yang isinya persis sama tidak disimpan dua kali: dokumen lama cukup "dinaikkan" ke atas.
 export async function saveDoc({ name, bytes, pages, thumb }) {
   const blob = new Blob([bytes], { type: 'application/pdf' });
-  const doc = { id: uid(), name, blob, pages, size: blob.size, created: Date.now(), thumb };
+  const now = Date.now();
+  const hash = await sha256(bytes);
+  if (hash) {
+    for (const d of await all('docs')) {
+      if (d.size !== blob.size) continue;
+      if (!d.hash) { d.hash = await sha256(await d.blob.arrayBuffer()); await put('docs', d); }
+      if (d.hash === hash) {
+        d.used = now;
+        await put('docs', d);
+        return Object.assign(d, { dup: true });
+      }
+    }
+  }
+  const doc = { id: uid(), name, blob, pages, size: blob.size, created: now, used: now, hash, thumb };
   await put('docs', doc);
   return doc;
 }

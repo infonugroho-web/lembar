@@ -387,3 +387,23 @@ body:not([data-view=dokumen]) .sel-bar { display: none; }
 .nudge-b { width: 40px; height: 36px; border-radius: 10px; background: var(--paper); box-shadow: inset 0 0 0 1px var(--line); font-size: 17px; font-weight: 700; }
 .nudge-b:active { background: var(--paper-2); }
 .row.tight { gap: 2px; }
+
+/* ---------- v0.3.2: penampil ---------- */
+.v-sheet { display: flex; flex-direction: column; }
+.v-title { display: flex; flex-direction: column; align-items: center; min-width: 0; line-height: 1.2; }
+.v-title b { max-width: 100%; }
+.v-search { display: flex; align-items: center; gap: 4px; padding: 8px 10px 8px 14px; background: var(--card); border-bottom: 1px solid var(--line); }
+.v-search[hidden] { display: none; }
+.v-search .search-ic { position: static; transform: none; }
+.v-search input { flex: 1; min-width: 0; height: 40px; border: 0; background: transparent; font: inherit; font-size: 16px; padding: 0 6px; }
+.v-search input:focus { outline: none; }
+.v-count { color: var(--muted); min-width: 56px; text-align: right; }
+.v-page { background: #fff; }
+.v-page .sg-canvas { display: block; }
+.hl { position: absolute; background: rgba(255, 196, 0, .42); border-radius: 2px; pointer-events: none; mix-blend-mode: multiply; }
+.hl.cur { background: rgba(214, 67, 42, .45); box-shadow: 0 0 0 2px var(--cap); }
+.v-actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--line); }
+.va { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 4px; border-radius: 14px; font-size: 12.5px; font-weight: 650; line-height: 1.15; text-align: center; }
+.va .ic { width: 22px; height: 22px; }
+.va.primary { background: var(--cap); color: #fff; }
+.va:active { transform: scale(.96); }

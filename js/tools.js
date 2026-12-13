@@ -53,11 +53,11 @@ export function initTools(el, c) {
 }
 
 // ---------- Edit PDF ----------
-export async function editPdf(given) {
+export async function editPdf(given, onDone) {
   const [src] = given ? [given] : await pickSource({ accept: 'application/pdf', multiple: false, title: 'PDF yang diedit' });
   if (!src) return;
   const { openPdfEditor } = await import('./edit.js');
-  openPdfEditor({ name: src.name, bytes: src.bytes }, () => ctx.refresh?.());
+  openPdfEditor({ name: src.name, bytes: src.bytes }, (doc) => { ctx.refresh?.(); onDone?.(doc); });
 }
 
 // ---------- Atur & putar halaman ----------

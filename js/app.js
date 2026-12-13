@@ -7,10 +7,11 @@ import { initMarks, openSigner, choose } from './sign.js';
 import { openable } from './tools.js';
 import { initTools, pickLibrary, word2pdf, xls2pdf, pdf2word, kompres, editPdf, aturHalaman, nomorHalaman, tandaAir, pdf2jpg, proteksi } from './tools.js';
 import { thumbFromPdf } from './pdfbuild.js';
+import { openViewer } from './viewer.js';
 import { pushEntry, popEntry } from './nav.js';
 import { loadEditable } from './lock.js';
 
-export const VERSION = '0.3.1';
+export const VERSION = '0.3.2';
 
 const views = {
   dokumen: $('#v-dokumen'), scan: $('#v-scan'), ttd: $('#v-ttd'), alat: $('#v-alat'),
@@ -51,8 +52,8 @@ function exitSelect(fromBack) {
   if (!views.dokumen.hidden) renderLibrary();
 }
 const SORTS = [
-  ['baru', 'Terbaru', (a, b) => b.created - a.created],
-  ['lama', 'Terlama', (a, b) => a.created - b.created],
+  ['baru', 'Terbaru', (a, b) => (b.used || b.created) - (a.used || a.created)],
+  ['lama', 'Terlama', (a, b) => (a.used || a.created) - (b.used || b.created)],
   ['besar', 'Terbesar', (a, b) => b.size - a.size],
   ['kecil', 'Terkecil', (a, b) => a.size - b.size],
   ['nama', 'Nama A–Z', (a, b) => a.name.localeCompare(b.name, 'id', { numeric: true, sensitivity: 'base' })],
@@ -125,7 +126,7 @@ async function renderLibrary() {
         h('span', { class: 'doc-meta' },
           h('b', { class: 'ell' }, mark(d.name, words)),
           h('span', { class: 'mono muted small' }, `${d.pages} hlm · ${fmtBytes(d.size)}`),
-          h('span', { class: 'muted small' }, fmtDate(d.created))),
+          h('span', { class: 'muted small' }, fmtDate(d.used || d.created))),
         selected ? null : h('span', { class: 'chev' }, '›'));
     // Tekan lama → mode pilih; ketuk → buka menu (atau centang saat mode pilih)
     let timer = null, startXY = null, longed = false;
@@ -140,7 +141,7 @@ async function renderLibrary() {
     row.addEventListener('contextmenu', (e) => e.preventDefault());
     row.addEventListener('click', () => {
       if (longed) return;
-      if (!selected) return docActions(d);
+      if (!selected) return viewDoc(d);
       selected.has(d.id) ? selected.delete(d.id) : selected.add(d.id);
       if (!selected.size) return exitSelect();
       row.classList.toggle('on', selected.has(d.id));
@@ -210,65 +211,54 @@ function mark(name, words) {
 async function docBytes(d) { return new Uint8Array(await d.blob.arrayBuffer()); }
 async function srcOf(d) { return { name: d.name, bytes: await docBytes(d), type: 'application/pdf' }; }
 
-function docActions(d) {
-  choose(d.name, [
-    [ANDROID ? 'Bagikan' : 'Bagikan / simpan ke HP', () => shareOrDownload(d.blob, `${d.name}.pdf`)],
-    ...(ANDROID ? [['Simpan ke folder Download', () => downloadBlob(d.blob, `${d.name}.pdf`)]] : []),
-    ['Lihat', () => viewDoc(d)],
-    ['Tanda tangani / paraf / cap', async () => openSigner({ name: d.name, bytes: await docBytes(d) }, () => renderLibrary())],
-    ['Edit (teks, tanggal, tutup, coret)', async () => editPdf(await srcOf(d))],
-    ['Lainnya…', () => choose(d.name, [
-      ['Atur & putar halaman', async () => aturHalaman(await srcOf(d))],
-      ['Nomor halaman', async () => nomorHalaman(await srcOf(d))],
-      ['Tanda air', async () => tandaAir(await srcOf(d))],
-      ['Kompres', async () => kompres(await srcOf(d))],
-      ['Jadikan Word', async () => pdf2word(await srcOf(d))],
-      ['Jadikan JPG', async () => pdf2jpg(await srcOf(d))],
-      ['Kunci dengan sandi', async () => proteksi(await srcOf(d))],
-    ])],
-    ['Ganti nama', async () => {
-      const n = await ask({ title: 'Ganti nama', label: 'Nama dokumen', value: d.name, ok: 'Simpan' });
-      if (n && n.trim()) { d.name = safeName(n); await put('docs', d); renderLibrary(); }
-    }],
-    ['Hapus', async () => { if (await confirmBox(`Hapus "${d.name}"? Tidak bisa dibatalkan.`, 'Hapus', true)) { await del('docs', d.id); toast('Dokumen dihapus'); renderLibrary(); } }],
-  ]);
+
+// Buka dokumen: selalu mulai dari "Lihat", lalu lanjut ke TTD / Edit / Bagikan / alat lain
+async function viewDoc(d) {
+  const after = (close) => () => { close(); renderLibrary(); };
+  await openViewer(d, {
+    sign: async (close) => { const ok = await openSigner({ name: d.name, bytes: await docBytes(d) }, after(close)); },
+    edit: async (close) => editPdf(await srcOf(d), after(close)),
+    share: () => shareOrDownload(d.blob, `${d.name}.pdf`),
+    more: (close) => moreActions(d, close),
+  });
 }
 
-async function viewDoc(d) {
-  busy('Membuka…');
-  const pdf = await openPdf(await docBytes(d));
-  const body = h('div', { class: 'viewer' });
-  const sh = h('div', { class: 'sheet full' },
-    h('header', { class: 'ed-head' },
-      h('button', { class: 'icon-btn', 'aria-label': 'Tutup', onclick: () => { sh.remove(); pdf.destroy(); } }, icon('x')),
-      h('b', { class: 'ell' }, d.name),
-      h('button', { class: 'icon-btn', 'aria-label': 'Bagikan', onclick: () => shareOrDownload(d.blob, `${d.name}.pdf`) }, icon('share'))),
-    body);
-  document.body.append(sh);
-  const w = Math.min(window.innerWidth - 24, 820);
-  for (let i = 1; i <= pdf.numPages; i++) {
-    const p = await pdf.getPage(i);
-    const vp = p.getViewport({ scale: 1 });
-    const c = await renderPage(p, (w / vp.width) * Math.min(2, devicePixelRatio || 1));
-    c.style.width = '100%';
-    body.append(h('div', { class: 'sg-page' }, c, h('span', { class: 'sg-num mono' }, `${i}/${pdf.numPages}`)));
-    if (i === 1) busy(false);
-  }
-  busy(false);
+function moreActions(d, close) {
+  const run = (fn) => async () => fn(await srcOf(d));
+  choose(d.name, [
+    ...(ANDROID ? [['Simpan ke folder Download', () => downloadBlob(d.blob, `${d.name}.pdf`)]] : []),
+    ['Atur & putar halaman', run(aturHalaman)],
+    ['Nomor halaman', run(nomorHalaman)],
+    ['Tanda air', run(tandaAir)],
+    ['Kompres', run(kompres)],
+    ['Jadikan Word', run(pdf2word)],
+    ['Jadikan JPG', run(pdf2jpg)],
+    ['Kunci dengan sandi', run(proteksi)],
+    ['Ganti nama', async () => {
+      const n = await ask({ title: 'Ganti nama', label: 'Nama dokumen', value: d.name, ok: 'Simpan' });
+      if (n && n.trim()) { d.name = safeName(n); await put('docs', d); const t = $('.v-title b'); if (t) t.textContent = d.name; renderLibrary(); }
+    }],
+    ['Hapus', async () => { if (await confirmBox(`Hapus "${d.name}"? Tidak bisa dibatalkan.`, 'Hapus', true)) { await del('docs', d.id); close?.(); toast('Dokumen dihapus'); renderLibrary(); } }],
+  ]);
 }
 
 async function importPdf() {
   const fs = await pickFiles({ accept: 'application/pdf', multiple: true });
+  let added = 0, dups = 0;
   for (const f of fs) {
     let bytes = await openable(new Uint8Array(await f.arrayBuffer()), baseName(f.name));
     if (!bytes) continue;
     busy(`Mengimpor ${f.name}…`);
     const { thumb, pages } = await thumbFromPdf(bytes);
     if (!pages) { toast(`${f.name} tidak bisa dibuka`, 'err'); continue; }
-    await saveDoc({ name: safeName(baseName(f.name)), bytes, pages, thumb });
+    const doc = await saveDoc({ name: safeName(baseName(f.name)), bytes, pages, thumb });
+    if (doc.dup) dups++; else added++;
   }
   busy(false);
-  if (fs.length) { toast(`${fs.length} PDF diimpor`); renderLibrary(); }
+  if (fs.length) {
+    toast(!dups ? `${added} PDF diimpor` : !added ? 'File ini sudah ada — dinaikkan ke atas' : `${added} PDF diimpor · ${dups} sudah ada (dinaikkan ke atas)`);
+    renderLibrary();
+  }
 }
 
 async function signFlow() {
@@ -312,15 +302,8 @@ async function receiveFiles(files) {
   busy(false);
   if (last) {
     go('dokumen');
-    const d = last, b = async () => ({ name: d.name, bytes: await docBytes(d), type: 'application/pdf' });
-    choose(`${d.name} · ${d.pages} hlm`, [
-      ['Tanda tangani / paraf / cap', async () => openSigner({ name: d.name, bytes: await docBytes(d) }, () => renderLibrary())],
-      ['Edit (teks, tanggal, tutup, coret)', async () => editPdf(await b())],
-      ['Lihat', () => viewDoc(d)],
-      ['Kompres', async () => kompres(await b())],
-      ['Jadikan Word', async () => pdf2word(await b())],
-      ['Bagikan', () => shareOrDownload(d.blob, `${d.name}.pdf`)],
-    ]);
+    if (last.dup) toast('File ini sudah ada — memakai yang lama');
+    viewDoc(last);
   }
 }
 

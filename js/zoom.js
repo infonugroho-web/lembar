@@ -88,6 +88,7 @@ export function attachZoom(list, pages, opts = {}) {
       const r = pe.getBoundingClientRect();
       if (r.bottom < lr.top - lr.height || r.top > lr.bottom + lr.height) continue; // hanya yang dekat layar
       const cv = pe.querySelector('canvas.sg-canvas');
+      if (!cv) continue;
       // batasi ukuran kanvas supaya memori HP aman
       const want = Math.min(pe._scale * dpr, 4096 / pe._vp.width, 5600 / pe._vp.height);
       if (!pe._page || (cv._s && Math.abs(cv._s - want) / want < 0.15)) continue;
