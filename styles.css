@@ -375,3 +375,15 @@ main { max-width: 860px; margin: 0 auto; padding: 8px 20px 0; }
 .sb.danger { color: #FF9C88; }
 body:not([data-view=dokumen]) .sel-bar { display: none; }
 .doc-list.selecting { padding-bottom: 92px; }
+
+/* ---------- v0.3.1: zoom, kaca pembesar, geser halus ---------- */
+.sg-pages.zoomable { touch-action: pan-x pan-y; }
+.sg-pages.zoomable .sg-page { max-width: none; }
+.sg-pages.zoomed { align-items: flex-start; }
+.loupe { position: fixed; z-index: 70; width: 132px; height: 132px; border-radius: 50%; pointer-events: none; box-shadow: 0 10px 28px rgba(0,0,0,.45); background: #fff; }
+.nudge { display: flex; gap: 4px; }
+.nudge[hidden] { display: none; }
+.sg-bottom .nudge { margin: 0 0 8px; }
+.nudge-b { width: 40px; height: 36px; border-radius: 10px; background: var(--paper); box-shadow: inset 0 0 0 1px var(--line); font-size: 17px; font-weight: 700; }
+.nudge-b:active { background: var(--paper-2); }
+.row.tight { gap: 2px; }

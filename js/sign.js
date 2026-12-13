@@ -1,10 +1,11 @@
 // Tanda tangan, paraf & stempel: 3 slot masing-masing, lalu tempel ke PDF
 import { confirmBox } from './util.js';
-import { h, $, $$, toast, busy, pickFiles, fileToImage, openPdf, renderPage, nextFrame, safeName } from './util.js';
+import { h, $, $$, toast, busy, pickFiles, fileToImage, openPdf, renderPage, nextFrame, safeName, shareOrDownload } from './util.js';
 import { all, put, del, uid, saveDoc } from './db.js';
 import { extractMark, scaleToMax, trim } from './imaging.js';
 import { thumbFromPdf } from './pdfbuild.js';
 import { icon } from './scan.js';
+import { attachZoom, showLoupe, hideLoupe, nudgePad } from './zoom.js';
 import { loadEditable, unlock, lockState, protect } from './lock.js';
 
 export const KINDS = [
@@ -189,9 +190,9 @@ export async function openSigner({ name, bytes }, onDone) {
     const scale = wrapW / vp1.width;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const cv = await renderPage(p, scale * dpr);
-    cv.style.width = '100%'; cv.className = 'sg-canvas';
+    cv.style.width = '100%'; cv.className = 'sg-canvas'; cv._s = scale * dpr;
     const pe = h('div', { class: 'sg-page', 'data-i': i - 1 }, cv, h('span', { class: 'sg-num mono' }, `${i}/${pdf.numPages}`));
-    pe._vp = vp1; pe._scale = scale;
+    pe._vp = vp1; pe._scale = scale; pe._page = p;
     pageEls.push(pe); list.append(pe);
     busy(`Membuka PDF… ${i}/${pdf.numPages}`, i / pdf.numPages);
   }
@@ -224,7 +225,7 @@ export async function openSigner({ name, bytes }, onDone) {
     it.el = el; placed.push(it);
     pe.append(el); layout(it, pe);
     select(it);
-    el.querySelector('.pl-x').addEventListener('click', (e) => { e.stopPropagation(); el.remove(); placed.splice(placed.indexOf(it), 1); });
+    el.querySelector('.pl-x').addEventListener('click', (e) => { e.stopPropagation(); el.remove(); placed.splice(placed.indexOf(it), 1); if (selIt === it) select(null); });
     el.querySelector('.pl-all')?.addEventListener('click', (e) => {
       e.stopPropagation();
       let n = 0;
@@ -247,6 +248,7 @@ export async function openSigner({ name, bytes }, onDone) {
     });
     el.addEventListener('pointermove', (e) => {
       if (!start) return;
+      if (zoom?.gesture) { start = null; hideLoupe(); return; }
       const s = pe._scale, dx = (e.clientX - start.x) / s, dy = (e.clientY - start.y) / s;
       if (start.resize) {
         it.w = Math.max(20, start.it.w + dx); it.h = it.w * (m.h / m.w);
@@ -255,8 +257,11 @@ export async function openSigner({ name, bytes }, onDone) {
         it.y = Math.min(vp.height - it.h * 0.2, Math.max(-it.h * 0.8, start.it.y + dy));
       }
       layout(it, pe);
+      // kaca pembesar untuk benda kecil (mis. paraf)
+      if (!start.resize && it.w * pe._scale < 120) showLoupe(pe, it, e.clientX, e.clientY, el.querySelector('img'));
     });
-    el.addEventListener('pointerup', () => (start = null));
+    const stop = () => { start = null; hideLoupe(); };
+    el.addEventListener('pointerup', stop); el.addEventListener('pointercancel', stop);
     if (!pos) pe.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     return it;
   }
@@ -264,14 +269,28 @@ export async function openSigner({ name, bytes }, onDone) {
     const s = pe._scale;
     Object.assign(it.el.style, { left: it.x * s + 'px', top: it.y * s + 'px', width: it.w * s + 'px', height: it.h * s + 'px' });
   }
-  function select(it) { placed.forEach((p) => p.el.classList.toggle('sel', p === it)); }
-  list.addEventListener('pointerdown', (e) => { if (!e.target.closest('.placed')) placed.forEach((p) => p.el.classList.remove('sel')); });
+  let selIt = null;
+  const nudge = nudgePad((dx, dy) => {
+    if (!selIt) return;
+    const step = 1 / (zoom?.zoom || 1); // 1 pt, lebih halus saat diperbesar
+    selIt.x += dx * step; selIt.y += dy * step; layout(selIt, pageEls[selIt.page]);
+  });
+  nudge.hidden = true;
+  function select(it) {
+    selIt = it || null;
+    placed.forEach((p) => p.el.classList.toggle('sel', p === it));
+    nudge.hidden = !selIt;
+  }
+  list.addEventListener('pointerdown', (e) => { if (!e.target.closest('.placed')) select(null); });
+  function undo() {
+    const it = placed.pop();
+    if (!it) return toast('Belum ada yang ditempel');
+    it.el.remove(); if (selIt === it) select(null);
+  }
 
-  async function save() {
-    if (!placed.length) return toast('Ketuk tanda tangan di bawah untuk menempel', 'err');
-    busy('Menempel ke PDF…');
-    try {
-      const { PDFDocument, degrees } = window.PDFLib;
+  // Susun PDF final (tanda tangan "dibakar" ke halaman) dan simpan ke Dokumen
+  async function build() {
+      const { degrees } = window.PDFLib;
       const out = await loadEditable(bytes);
       const cache = new Map();
       for (const it of placed) {
@@ -289,19 +308,42 @@ export async function openSigner({ name, bytes }, onDone) {
       const nm = safeName(name.replace(/\s*\(ttd\)$/i, '') + ' (ttd)');
       const { thumb, pages } = await thumbFromPdf(res);
       const doc = await saveDoc({ name: nm, bytes: res, pages, thumb });
-      busy(false); modal.remove(); pdf.destroy();
-      toast(`Tersimpan: ${nm}.pdf`);
-      onDone?.(doc);
-    } catch (e) { console.error(e); busy(false); toast('Gagal menyimpan: ' + e.message, 'err'); }
+      return doc;
+  }
+  function finish(doc, msg) {
+    modal.remove(); pdf.destroy(); hideLoupe();
+    toast(msg);
+    onDone?.(doc);
+  }
+  async function save() {
+    if (!placed.length) return toast('Ketuk tanda tangan di bawah untuk menempel', 'err');
+    busy('Menempel ke PDF…');
+    try { const doc = await build(); busy(false); finish(doc, `Tersimpan: ${doc.name}.pdf`); }
+    catch (e) { console.error(e); busy(false); toast('Gagal menyimpan: ' + e.message, 'err'); }
+  }
+  // Bagikan langsung: simpan ke Dokumen (otomatis) lalu buka menu bagikan, nama file = judul dokumen
+  async function share() {
+    if (!placed.length) return toast('Ketuk tanda tangan di bawah untuk menempel', 'err');
+    busy('Menyiapkan file…');
+    try {
+      const doc = await build();
+      busy(false);
+      finish(doc, 'Tersimpan juga di Dokumen');
+      await shareOrDownload(doc.blob, `${safeName(name.replace(/\s*\((ttd|edit)\)/gi, ''))}.pdf`);
+    } catch (e) { console.error(e); busy(false); toast('Gagal menyiapkan: ' + e.message, 'err'); }
   }
 
   modal.append(
     h('header', { class: 'ed-head' },
       h('button', { class: 'icon-btn', 'aria-label': 'Tutup', onclick: async () => { if (!placed.length || await confirmBox('Tutup tanpa menyimpan?', 'Tutup', true)) { modal.remove(); pdf.destroy(); } } }, icon('x')),
       h('b', { class: 'ell' }, name),
-      h('button', { class: 'btn primary sm', onclick: save }, icon('check'), 'Simpan')),
+      h('div', { class: 'row tight' },
+        h('button', { class: 'icon-btn', 'aria-label': 'Urungkan', onclick: undo }, '↶'),
+        h('button', { class: 'icon-btn', 'aria-label': 'Bagikan', onclick: share }, icon('share')),
+        h('button', { class: 'btn primary sm', onclick: save }, icon('check'), 'Simpan'))),
     list,
-    h('div', { class: 'sg-bottom' }, h('p', { class: 'tray-hint' }, 'Ketuk untuk menempel di halaman yang sedang terlihat · geser untuk memindah · tarik sudut untuk ukuran'), tray));
+    h('div', { class: 'sg-bottom' }, h('p', { class: 'tray-hint' }, 'Ketuk untuk menempel · geser untuk memindah · dua jari untuk zoom · ketuk 2× untuk perbesar'), nudge, tray));
   document.body.append(modal);
+  const zoom = attachZoom(list, pageEls, { relayout: () => placed.forEach((it) => layout(it, pageEls[it.page])) });
   return true;
 }

@@ -1,21 +1,35 @@
 // Tombol/gestur "kembali" Android: tutup lembar yang terbuka, keluar mode pilih, atau kembali ke tab Dokumen
 // sebelum keluar dari aplikasi.
 const stack = []; // { back(), el? }
-let ignore = 0;
+// history.back() berjalan asinkron; pushState yang menyusul harus menunggu, kalau tidak riwayat jadi kacau
+let pendingBack = 0, queued = 0;
+
+function hPush() {
+  if (pendingBack > 0) { queued++; return; }
+  history.pushState({ lembar: stack.length }, '');
+}
+function hBack() {
+  if (queued > 0) { queued--; return; } // batalkan push yang belum sempat dilakukan
+  pendingBack++;
+  history.back();
+}
+function flush() {
+  while (pendingBack === 0 && queued > 0) { queued--; history.pushState({ lembar: stack.length }, ''); }
+}
 
 export function pushEntry(e) {
   stack.push(e);
-  history.pushState({ lembar: stack.length }, '');
+  hPush();
 }
 export function popEntry(e) {
   const i = stack.lastIndexOf(e);
   if (i < 0) return;
-  if (i === stack.length - 1) { stack.pop(); ignore++; history.back(); }
-  else stack.splice(i, 1);
+  if (i === stack.length - 1) { stack.pop(); hBack(); }
+  else { stack.splice(i, 1); hBack(); }
 }
 
 window.addEventListener('popstate', () => {
-  if (ignore > 0) { ignore--; return; }
+  if (pendingBack > 0) { pendingBack--; flush(); return; }
   const e = stack.pop();
   e?.back();
 });
@@ -45,7 +59,7 @@ function track(el) {
     el,
     back() {
       // tetap di tumpukan sampai benar-benar tertutup (mis. ada konfirmasi "Tutup tanpa menyimpan?")
-      stack.push(entry); history.pushState({ lembar: stack.length }, '');
+      stack.push(entry); hPush();
       closeOverlay(el);
     },
   };
